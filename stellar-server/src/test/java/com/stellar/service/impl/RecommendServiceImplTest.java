@@ -1,5 +1,12 @@
 package com.stellar.service.impl;
 
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch.core.SearchRequest;
+import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.search.Hit;
+import co.elastic.clients.elasticsearch.core.search.HitsMetadata;
+import co.elastic.clients.util.ObjectBuilder;
+import com.stellar.elasticsearch.doc.SpuDocument;
 import com.stellar.entity.Spu;
 import com.stellar.entity.UserBehavior;
 import com.stellar.mapper.SpuMapper;
@@ -11,22 +18,35 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
+import org.springframework.data.elasticsearch.core.SearchHit;
+import org.springframework.data.elasticsearch.core.SearchHits;
+import org.springframework.data.elasticsearch.core.query.Query;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 推荐服务单测：冷启动、混合推荐、device 兜底、seed item-to-item、价格过滤与 limit 截断。
- * 数据规模很小，重点验证行为分支和过滤语义，不校验具体排序分数。
+ * 推荐服务单测：冷启动、混合推荐、device 兜底、seed item-to-item、价格过滤、limit 截断、
+ * 语义向量召回与门控标签。ES 一律 mock，不发真实请求。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("混合推荐 RecommendService")
@@ -34,6 +54,8 @@ class RecommendServiceImplTest {
 
     @Mock private UserBehaviorMapper behaviorMapper;
     @Mock private SpuMapper spuMapper;
+    @Mock private ObjectProvider<ElasticsearchClient> esClientProvider;
+    @Mock private ObjectProvider<ElasticsearchOperations> esOpsProvider;
 
     private RecommendServiceImpl service;
     private List<Spu> spus;
@@ -43,7 +65,8 @@ class RecommendServiceImplTest {
         RecommendProperties props = new RecommendProperties();
         // 既有用例固定走对照组权重：避免断言依赖 userId 的哈希分桶结果
         props.getAb().setEnabled(false);
-        service = new RecommendServiceImpl(behaviorMapper, spuMapper, props);
+        // provider 取不到 bean 时（默认 mock 返回 null）服务端走纯离线推荐，不触达真实 ES
+        service = new RecommendServiceImpl(behaviorMapper, spuMapper, props, esClientProvider, esOpsProvider);
         spus = List.of(
                 spu(1, 1, 100, "商品A", 1, 0),
                 spu(2, 1, 120, "商品B", 0, 1),
@@ -73,6 +96,58 @@ class RecommendServiceImplTest {
 
     private static Set<Long> ids(RecommendResultVO res) {
         return res.getItems().stream().map(RecommendItemVO::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
+    // ===================== ES mock 辅助 =====================
+
+    /** 让模型加载阶段从 ES 读到指定商品的 nameVec。 */
+    private void stubItemVectors(Map<Long, double[]> vectors) {
+        ElasticsearchOperations esOps = mock(ElasticsearchOperations.class);
+        when(esOpsProvider.getIfAvailable()).thenReturn(esOps);
+        @SuppressWarnings("unchecked")
+        SearchHits<SpuDocument> hits = mock(SearchHits.class);
+        List<SearchHit<SpuDocument>> docHits = new ArrayList<>();
+        vectors.forEach((id, vec) -> {
+            @SuppressWarnings("unchecked")
+            SearchHit<SpuDocument> hit = mock(SearchHit.class);
+            when(hit.getContent()).thenReturn(SpuDocument.builder().id(id).nameVec(vec).build());
+            docHits.add(hit);
+        });
+        when(hits.iterator()).thenReturn(docHits.iterator());
+        when(esOps.search(any(Query.class), eq(SpuDocument.class))).thenReturn(hits);
+    }
+
+    /** 让 kNN 调用返回指定命中（score=null 表示 ES 未打分）。 */
+    private void stubKnnHits(List<Hit<Void>> hits) throws IOException {
+        ElasticsearchClient es = mock(ElasticsearchClient.class);
+        when(esClientProvider.getIfAvailable()).thenReturn(es);
+        @SuppressWarnings("unchecked")
+        SearchResponse<Void> resp = mock(SearchResponse.class);
+        @SuppressWarnings("unchecked")
+        HitsMetadata<Void> meta = mock(HitsMetadata.class);
+        when(resp.hits()).thenReturn(meta);
+        when(meta.hits()).thenReturn(hits);
+        when(es.search(anySearchFn(), eq(Void.class))).thenReturn(resp);
+    }
+
+    private void stubKnnFailure() throws IOException {
+        ElasticsearchClient es = mock(ElasticsearchClient.class);
+        when(esClientProvider.getIfAvailable()).thenReturn(es);
+        when(es.search(anySearchFn(), eq(Void.class))).thenThrow(new IllegalStateException("es down"));
+    }
+
+    private static Function<SearchRequest.Builder, ObjectBuilder<SearchRequest>> anySearchFn() {
+        return ArgumentMatchers.any();
+    }
+
+    private static Hit<Void> knnHit(String id, Double score) {
+        @SuppressWarnings("unchecked")
+        Hit<Void> hit = mock(Hit.class);
+        when(hit.id()).thenReturn(id);
+        if (score != null) {
+            when(hit.score()).thenReturn(score);
+        }
+        return hit;
     }
 
     @Test
@@ -197,7 +272,8 @@ class RecommendServiceImplTest {
         RecommendProperties custom = new RecommendProperties();
         custom.setMaxPerCategory(1);
         custom.getAb().setEnabled(false);
-        RecommendServiceImpl customService = new RecommendServiceImpl(behaviorMapper, spuMapper, custom);
+        RecommendServiceImpl customService = new RecommendServiceImpl(
+                behaviorMapper, spuMapper, custom, esClientProvider, esOpsProvider);
         when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of());
 
         RecommendResultVO res = customService.recommend(null, null, 3, null, null, false);
@@ -340,7 +416,8 @@ class RecommendServiceImplTest {
     void abBucketExposedAndStable() {
         RecommendProperties props = new RecommendProperties();
         props.getAb().setEnabled(true);
-        RecommendServiceImpl svc = new RecommendServiceImpl(behaviorMapper, spuMapper, props);
+        RecommendServiceImpl svc = new RecommendServiceImpl(
+                behaviorMapper, spuMapper, props, esClientProvider, esOpsProvider);
         when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
                 bh(7L, null, 1, "view_item", 1)));
 
@@ -425,5 +502,150 @@ class RecommendServiceImplTest {
         assertFalse(res.getPersonalized(), "无商品 ID 的曝光不构成画像");
         assertEquals("popular", res.getStrategy());
         assertEquals(41L, res.getItems().get(0).getId(), "热销商品仍按热度排第一");
+    }
+
+    // ===================== 语义向量召回 =====================
+
+    @Test
+    @DisplayName("向量召回：CF/内容信号薄弱时命中商品带 vector 来源")
+    void vectorReasonShownForWeakSignals() throws IOException {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 1)
+        ));
+        stubItemVectors(Map.of(
+                1L, new double[]{1, 0, 0},
+                2L, new double[]{0.9, 0.1, 0},
+                4L, new double[]{0, 1, 0}
+        ));
+        // 高分命中之外混入三类脏数据：未知 id、非数字 id、无分数，均应被丢弃
+        stubKnnHits(List.of(
+                knnHit("4", 0.92),
+                knnHit("999", 0.95),
+                knnHit("abc", 0.80),
+                knnHit("5", null)
+        ));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        RecommendItemVO item4 = res.getItems().stream()
+                .filter(i -> i.getId() == 4L).findFirst().orElseThrow();
+        assertEquals("vector", item4.getSource());
+        assertTrue(item4.getReason().contains("和你最近浏览"));
+        assertTrue(res.getNote().contains("融合语义向量召回"));
+    }
+
+    @Test
+    @DisplayName("向量召回：kNN 分数低于阈值时不出向量来源")
+    void lowKnnScoreIsFiltered() throws IOException {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 1)
+        ));
+        stubItemVectors(Map.of(
+                1L, new double[]{1, 0, 0},
+                2L, new double[]{0.9, 0.1, 0}
+        ));
+        stubKnnHits(List.of(knnHit("4", 0.60)));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        assertTrue(res.getItems().stream().noneMatch(i -> "vector".equals(i.getSource())));
+        RecommendItemVO item4 = res.getItems().stream()
+                .filter(i -> i.getId() == 4L).findFirst().orElseThrow();
+        assertEquals("popular", item4.getSource(), "低分命中被过滤，回落到热度理由");
+        assertFalse(res.getNote().contains("融合语义向量召回"));
+    }
+
+    @Test
+    @DisplayName("门控：强 CF 候选即使命中向量也保留 cf 来源")
+    void strongCfSuppressesVectorLabel() throws IOException {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(2L, null, 1, "view_item", 0),
+                bh(2L, null, 3, "view_item", 1)
+        ));
+        stubItemVectors(Map.of(1L, new double[]{1, 0, 0}));
+        stubKnnHits(List.of(knnHit("3", 0.95)));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        RecommendItemVO item3 = res.getItems().stream()
+                .filter(i -> i.getId() == 3L).findFirst().orElseThrow();
+        assertEquals("cf", item3.getSource());
+        assertTrue(item3.getReason().contains("因为你浏览过"));
+    }
+
+    @Test
+    @DisplayName("kNN 异常：推荐正常返回，向量召回降级")
+    void knnFailureDegrades() throws IOException {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 1)
+        ));
+        stubItemVectors(Map.of(
+                1L, new double[]{1, 0, 0},
+                2L, new double[]{0.9, 0.1, 0}
+        ));
+        stubKnnFailure();
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        assertEquals("hybrid", res.getStrategy());
+        assertFalse(res.getItems().isEmpty());
+        assertTrue(res.getItems().stream().noneMatch(i -> "vector".equals(i.getSource())));
+        assertFalse(res.getNote().contains("融合语义向量召回"));
+    }
+
+    @Test
+    @DisplayName("向量加载异常：模型降级为纯离线推荐")
+    void vectorLoadFailureDegrades() {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0)
+        ));
+        ElasticsearchOperations esOps = mock(ElasticsearchOperations.class);
+        when(esOpsProvider.getIfAvailable()).thenReturn(esOps);
+        when(esOps.search(any(Query.class), eq(SpuDocument.class)))
+                .thenThrow(new IllegalStateException("es ops down"));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        assertEquals("hybrid", res.getStrategy());
+        assertFalse(res.getItems().isEmpty());
+        assertFalse(res.getNote().contains("融合语义向量召回"));
+    }
+
+    @Test
+    @DisplayName("seed 冷启动：同类目向量相似度驱动 item 来源")
+    void seedVectorRecallColdStart() throws IOException {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of());
+        stubItemVectors(Map.of(1L, new double[]{1, 0, 0}));
+        stubKnnHits(List.of(knnHit("2", 0.90)));
+
+        RecommendResultVO res = service.recommend(null, null, 10, 1L, null, false);
+
+        assertEquals("item", res.getStrategy());
+        assertFalse(res.getPersonalized());
+        RecommendItemVO item2 = res.getItems().stream()
+                .filter(i -> i.getId() == 2L).findFirst().orElseThrow();
+        assertEquals("item", item2.getSource());
+        assertTrue(item2.getReason().contains("和你在看的「商品A」相似"));
+    }
+
+    @Test
+    @DisplayName("vectorEnabled=false：完全不触达 ES")
+    void vectorDisabledSkipsEs() {
+        RecommendProperties off = new RecommendProperties();
+        off.setVectorEnabled(false);
+        RecommendServiceImpl offline = new RecommendServiceImpl(
+                behaviorMapper, spuMapper, off, esClientProvider, esOpsProvider);
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0)
+        ));
+
+        RecommendResultVO res = offline.recommend(1L, null, 10, null, null, false);
+
+        assertEquals("hybrid", res.getStrategy());
+        verifyNoInteractions(esClientProvider, esOpsProvider);
     }
 }

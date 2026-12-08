@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
  * 推荐算法可调参数。默认值由 scripts/recommend_eval.py --sweep 在 320 组权重中扫出：
  * CF 0.30 / 内容 0.30 / 热度 0.20 / 搜索意图 0.10；详情页 seed 相似度权重 0.45。
  * 离线 NDCG@10 从 0.425 提升到 0.519（18 个评估用户，样本小，改动需看线上 CTR 复核）。
+ * 语义向量召回（vector-*）是第五路加性重排：按 CF/内容信号门控，仅补薄弱位置；
+ * ES 不可用或向量缺失时自动跳过，不影响上述融合。
  */
 @Data
 @Component
@@ -119,4 +121,26 @@ public class RecommendProperties {
         private double seedWeight = 0.45;
         private double crossCategoryWeight = 0.35;
     }
+
+    /** 是否启用语义向量召回（ES nameVec kNN；ES 不可用/商品无向量时自动跳过） */
+    private boolean vectorEnabled = true;
+
+    /** 向量相似度重排权重（kNN 分=(1+cos)/2 ∈ [0,1]）；按 CF/内容信号强度门控衰减，
+     *  仅在信号薄弱位置生效，避免扰动强共现排序；A/B 两组共用 */
+    private double vectorWeight = 0.25;
+
+    /** 构建用户兴趣向量时参与加权的画像商品数上限（按行为得分取 top） */
+    private int vectorProfileItemLimit = 20;
+
+    /** 向量召回 kNN 的 k（返回候选数） */
+    private int vectorRecallTopK = 100;
+
+    /** 向量召回 kNN 的候选池大小（numCandidates，越大越准越慢） */
+    private int vectorNumCandidates = 500;
+
+    /** 向量召回最低相似度（kNN 分=(1+cos)/2），低于此值视为无关 */
+    private double vectorMinScore = 0.70;
+
+    /** 详情页 seed 向量相似度与行为共现相似度融合时的向量折扣系数 */
+    private double seedVectorBlend = 0.90;
 }
