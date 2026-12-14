@@ -20,8 +20,8 @@ test.describe('核心下单流程', () => {
 
     await page.click('button:has-text("登录"), button:has-text("登 录")')
 
-    // 登录后应跳转到首页或商城
-    await page.waitForURL(/^\/($|user\/)/, { timeout: 10000 })
+    // 登录后应跳转到首页或商城（正则/谓词都作用在完整 URL 上，不能用 ^\/ 这种相对写法）
+    await page.waitForURL((url) => url.pathname === '/' || url.pathname.startsWith('/user/'), { timeout: 10000 })
 
     // 登录后导航应显示用户信息（非登录页）
     await expect(page).not.toHaveURL(/\/login/)
