@@ -11,11 +11,11 @@ from app.core.rate_limiter import rate_limit
 from app.dependencies import get_current_user
 from app.models import User
 from app.schemas import (
-    UserRegisterReq,
-    UserLoginReq,
     ChangePasswordReq,
     RefreshTokenReq,
     UserInfo,
+    UserLoginReq,
+    UserRegisterReq,
 )
 from app.services.auth_service import AuthService
 

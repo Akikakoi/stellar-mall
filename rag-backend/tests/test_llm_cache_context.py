@@ -9,8 +9,15 @@
 """
 from app.agent import nodes as nodes_module
 from app.agent.nodes import _evidence_keys
+from app.config import settings
 from app.rag import llm_cache as cache_module
-from app.rag.llm_cache import _context_matches
+from app.rag.llm_cache import (
+    _context_matches,
+    _effective_threshold,
+    _negation_polarity,
+    _query_spec_signature,
+    _semantic_search_sync,
+)
 
 
 def test_same_evidence_ignores_hash_and_order():
@@ -63,6 +70,21 @@ def test_evidence_keys_ignore_score_order_and_query_text():
     assert _evidence_keys(a) == _evidence_keys(b)
 
 
+def test_evidence_keys_ignore_source_order_id_but_keep_product_id():
+    a = {"success": True, "sources": [
+        {"id": 1, "doc_name": "doc", "chunk_index": 1, "content": "规格", "score": 0.9},
+        {"id": 2, "doc_name": "doc", "chunk_index": 2, "content": "参数", "score": 0.1},
+    ]}
+    b = {"success": True, "sources": [
+        {"id": 2, "doc_name": "doc", "chunk_index": 2, "content": "参数", "score": 0.2},
+        {"id": 1, "doc_name": "doc", "chunk_index": 1, "content": "规格", "score": 0.8},
+    ]}
+    assert _evidence_keys(a) == _evidence_keys(b)
+    # 商品数据的 id 是主键，不能忽略
+    assert _evidence_keys({"success": True, "data": [{"id": 1}]}) != \
+        _evidence_keys({"success": True, "data": [{"id": 2}]})
+
+
 def test_evidence_keys_cover_all_tool_evidence():
     base = {"success": True, "data": [{"id": 1, "total_stock": 10}], "kb_specs": None}
     assert _evidence_keys(base) != _evidence_keys({**base, "data": [{"id": 1, "total_stock": 9}]})
@@ -98,3 +120,112 @@ def test_module_wrappers_forward_context_keys(monkeypatch):
     cache_module.put_cache_sync("q", "m", 0.0, "h", "ctx", "a", [], "i", 1, context_keys=["k"])
     assert calls["get"]["context_keys"] == ["k"]
     assert calls["put"]["context_keys"] == ["k"]
+
+
+def test_evidence_equal_lowers_threshold_only_for_same_spec_signature():
+    meta = {"query": "AX3000 路由器支持哪些无线协议", "context_keys_json": '["k"]'}
+    assert _effective_threshold("路由器 AX3000 都兼容什么无线协议呀", meta, ["k"]) == 0.80
+    # 证据不一致 / 规格属性不同 / 否定极性不同 → 回到 0.90
+    assert _effective_threshold("路由器 AX3000 都兼容什么无线协议呀", meta, ["other"]) == 0.90
+    assert _effective_threshold("AX3000 路由器的电池续航多久", meta, ["k"]) == 0.90
+    assert _effective_threshold("AX3000 路由器不支持哪些无线协议", meta, ["k"]) == 0.90
+
+
+def test_spec_signature_matches_the_four_low_cosine_pairs():
+    pairs = [
+        ("AX3000 路由器支持哪些无线协议", "路由器 AX3000 都兼容什么无线协议呀"),
+        ("5500mAh 电池配 120W 快充的手机", "手机电池 5500 毫安还配 120W 快充的有哪些"),
+        ("支持无线充电的折叠屏手机", "折叠屏手机里面支持无线充电的是哪款"),
+        ("带 eSIM 独立打电话的智能手表", "智能手表里带 eSIM 能独立打电话的有哪些"),
+        ("星耀 Band 9 支持多少种运动模式", "星耀 Band 9 这款手环一共有多少种运动模式？"),
+    ]
+    for original, paraphrase in pairs:
+        sig = _query_spec_signature(original)
+        assert sig and sig == _query_spec_signature(paraphrase), paraphrase
+
+
+def test_question_forms_are_not_negation_but_explicit_negation_is():
+    assert _negation_polarity("有没有能测心电图的智能手表") is False
+    assert _negation_polarity("是否支持无线充电") is False
+    assert _negation_polarity("不支持无线充电") is True
+    assert _negation_polarity("没有存储卡扩展") is True
+
+
+class _FakeCollection:
+    def __init__(self, meta, cos):
+        self.meta = meta
+        self.vec = [cos, (max(0.0, 1.0 - cos * cos)) ** 0.5]
+
+    def count(self):
+        return 1
+
+    def query(self, query_embeddings, n_results, include):
+        return {"ids": [["id-1"]], "metadatas": [[self.meta]],
+                "embeddings": [[self.vec]], "distances": [[0.0]]}
+
+    def update(self, ids, metadatas):
+        return None
+
+
+def _run_semantic(monkeypatch, query, cached_query, cos, context_keys=None):
+    meta = {
+        "query": cached_query,
+        "model": settings.LLM_MODEL_NAME,
+        "temperature": settings.LLM_TEMPERATURE,
+        "system_prompt_hash": "h",
+        "context_hash": "ctx",
+        "context_keys_json": '["k"]',
+        "cache_type": "answer",
+        "answer": "缓存答案",
+        "sources_json": "[]",
+        "created_at": __import__("time").time(),
+        "hit_count": 0,
+        "intent": "product_consult",
+        "tokens_used": 1,
+        "suggestions_json": "[]",
+    }
+    monkeypatch.setattr(cache_module, "_get_semantic_collection", lambda: _FakeCollection(meta, cos))
+    return _semantic_search_sync(
+        query=query,
+        model=settings.LLM_MODEL_NAME,
+        temperature=settings.LLM_TEMPERATURE,
+        system_prompt_hash="h",
+        cache_type="answer",
+        context_hash="ctx",
+        query_emb=[1.0, 0.0],
+        context_keys=["k"] if context_keys is None else context_keys,
+    )
+
+
+def test_evidence_equal_low_cosine_candidate_hits_at_relaxed_threshold(monkeypatch):
+    hit = _run_semantic(
+        monkeypatch,
+        "路由器 AX3000 都兼容什么无线协议呀",
+        "AX3000 路由器支持哪些无线协议",
+        0.85,
+    )
+    assert hit and hit["answer"] == "缓存答案"
+
+
+def test_negation_or_different_attribute_still_uses_strict_threshold(monkeypatch):
+    assert _run_semantic(
+        monkeypatch,
+        "AX3000 路由器不支持哪些无线协议",
+        "AX3000 路由器支持哪些无线协议",
+        0.85,
+    ) is None
+    assert _run_semantic(
+        monkeypatch,
+        "AX3000 路由器的电池续航多久",
+        "AX3000 路由器支持哪些无线协议",
+        0.85,
+    ) is None
+
+
+def test_relaxed_threshold_still_requires_minimum_similarity(monkeypatch):
+    assert _run_semantic(
+        monkeypatch,
+        "路由器 AX3000 都兼容什么无线协议呀",
+        "AX3000 路由器支持哪些无线协议",
+        0.79,
+    ) is None

@@ -4,10 +4,12 @@ import com.stellar.result.Result;
 import com.stellar.service.ReviewCommentService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 @RestController
 @RequestMapping("/user/review")
@@ -26,8 +28,15 @@ public class ReviewCommentController {
     @PostMapping("/{reviewId}/comment")
     @ApiOperation("对评价发表评论")
     public Result<String> comment(@PathVariable Long reviewId,
-                                  @RequestBody Map<String, String> body) {
-        commentService.comment(reviewId, body.get("content"));
+                                  @RequestBody @Valid CommentRequest body) {
+        commentService.comment(reviewId, body.getContent());
         return Result.success();
+    }
+
+    @Data
+    public static class CommentRequest {
+        @NotBlank(message = "评论内容不能为空")
+        @Size(max = 500, message = "评论内容长度不能超过500个字符")
+        private String content;
     }
 }

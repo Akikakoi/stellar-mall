@@ -27,8 +27,8 @@ async def update_settings(
     body: dict, current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    from app.services.admin_service import AdminService
     from app.schemas import SystemSettingsReq
+    from app.services.admin_service import AdminService
     req = SystemSettingsReq(**(body or {}))
     AdminService.apply_runtime_settings(req)
     return ok(message="已更新当前运行时配置")
@@ -54,7 +54,7 @@ async def cache_stats(current_user: User = Depends(require_admin)):
 async def cache_clear(
     body: dict = None, current_user: User = Depends(require_admin),
 ):
-    """清空 LLM 语义缓存（L2 Chroma）。
+    """清空 LLM 语义缓存（L2 ES 向量缓存）。
     
     可选参数: {"layer": "l2"|"all"}  默认 "l2"
     L1 Redis 缓存自然过期（TTL），不清除。

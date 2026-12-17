@@ -72,8 +72,8 @@ Stellar Mall 的 RAG 智能问答子系统（rag-backend）通过 LangGraph Agen
 
 项目已具备以下可复用的组件：
 
-- **Redis 7.2**（Java 后端同一实例，`docker-compose.yml`，127.0.0.1:6379，db=11，maxmemory=256MB，淘汰策略 allkeys-lru）
-- **Elasticsearch 8.19**（知识库检索 + L2 语义缓存，与商城搜索共用实例）
+- **Redis 7.2**（Java 后端同一实例，`docker-compose.yml`，宿主机 127.0.0.1:6380 → 容器 6379，db=11，maxmemory=256MB，淘汰策略 allkeys-lru）
+- **Elasticsearch 8.13.4**（知识库检索 + L2 语义缓存，与商城搜索共用实例）
 - **Embedding 服务**（DashScope `text-embedding-v2`，1536 维；本地 BGE 降级路径实际不可用）
 - **BGE Reranker**（本地 `bge-reranker-v2-m3`，仅用于检索精排；L2 缓存判重用本地余弦）
 - **商品同步管道**（`api/internal.py` SPU/DOC 同步，含 `spu_id` / `min_price` 等 metadata）
@@ -229,7 +229,7 @@ import redis.asyncio as aioredis
 
 # 初始化（在 FastAPI lifespan 中完成）
 redis_client = aioredis.from_url(
-    "redis://127.0.0.1:6379/11",
+    "redis://127.0.0.1:6380/11",   # 宿主机端口（容器内为 6379）
     max_connections=16,
     socket_timeout=2,
     socket_connect_timeout=1,
@@ -718,7 +718,7 @@ REWRITE_PROMPT_HASH = hashlib.sha256(REWRITE_PROMPT.encode()).hexdigest()
 
 ```python
 # rag-backend 连接 Java 后端共享的 Redis（db=11）
-REDIS_URL = "redis://127.0.0.1:6379/11"
+REDIS_URL = "redis://127.0.0.1:6380/11"   # 宿主机端口（容器内为 6379）
 REDIS_MAX_CONNECTIONS = 16
 REDIS_SOCKET_TIMEOUT = 2       # 不宜太长，缓存 miss 走 LLM
 REDIS_SOCKET_CONNECT_TIMEOUT = 1

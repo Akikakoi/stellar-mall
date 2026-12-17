@@ -168,17 +168,19 @@
             :infinite-scroll-distance="120"
             :infinite-scroll-immediate="false">
             <!-- 骨架屏：首次加载时显示 -->
-            <div v-if="loading && spus.length === 0" v-for="i in columns * 2" :key="'skeleton-'+i" class="spu-card spu-card--skeleton">
-              <div class="spu-image skeleton-box"></div>
-              <div class="spu-info">
-                <div class="skeleton-line skeleton-line--long"></div>
-                <div class="skeleton-line skeleton-line--short"></div>
-                <div class="spu-bottom">
-                  <div class="skeleton-line skeleton-line--price"></div>
-                  <div class="skeleton-line skeleton-line--btn"></div>
+            <template v-if="loading && spus.length === 0">
+              <div v-for="i in columns * 2" :key="'skeleton-'+i" class="spu-card spu-card--skeleton">
+                <div class="spu-image skeleton-box"></div>
+                <div class="spu-info">
+                  <div class="skeleton-line skeleton-line--long"></div>
+                  <div class="skeleton-line skeleton-line--short"></div>
+                  <div class="spu-bottom">
+                    <div class="skeleton-line skeleton-line--price"></div>
+                    <div class="skeleton-line skeleton-line--btn"></div>
+                  </div>
                 </div>
               </div>
-            </div>
+            </template>
             <div v-for="spu in spus" :key="spu.id" class="spu-card" :data-flip-key="spu.id" @click="goDetail(spu.id)">
               <div class="spu-image">
                 <img :src="spu.mainImage || __PH" :alt="spu.name" loading="lazy"

@@ -1,0 +1,24 @@
+{
+  "_comment": "Mall(Java) → RAG(Python) SPU 同步报文的跨语言契约。Java 侧 RagSyncPayloadContractTest 校验序列化输出，Python 侧 tests/test_sync_contract.py 校验模型接收，两边都必须与本文件保持一致。",
+  "request_required": {
+    "spu_id": "number",
+    "name": "string",
+    "subtitle": "string",
+    "description_md": "string",
+    "status": "number",
+    "min_price": "number",
+    "main_image": "string",
+    "sku_count": "number",
+    "tags": "array"
+  },
+  "request_optional": {
+    "category_path": "string",
+    "spec_table_markdown": "string"
+  },
+  "response_required": {
+    "ok": "boolean",
+    "biz_type": "string",
+    "biz_id": "string",
+    "processed_chunk_count": "number"
+  }
+}

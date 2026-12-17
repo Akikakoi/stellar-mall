@@ -14,7 +14,7 @@ from app.config import settings
 from app.core.logger import logger
 from app.models import KbDocument
 from app.rag.embeddings import get_embeddings
-from app.rag.es_client import KB_ES_INDEX, es_bulk_index, es_refresh, ensure_kb_index, get_es
+from app.rag.es_client import KB_ES_INDEX, ensure_kb_index, es_bulk_index, es_refresh, get_es
 
 _es_vs_instance = None
 
@@ -49,8 +49,8 @@ def _doc_load_and_split(kb_doc: KbDocument, chunk_size: int = None, chunk_overla
     """根据扩展名加载文档并切分，返回 LangChain Document 列表。
     每个 Document 的 metadata 带上 doc_id / doc_name / chunk_index / tags。
     """
-    from langchain_text_splitters import RecursiveCharacterTextSplitter
     from langchain_core.documents import Document
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
 
     file_path = Path(settings.BASE_DIR) / kb_doc.file_path
     ext = kb_doc.file_ext.lower()

@@ -210,6 +210,12 @@ public class PointsServiceImpl implements PointsService {
             log.warn("[PointsService] payAmount 为空，跳过积分发放: orderId={}, userId={}", orderId, userId);
             return;
         }
+        // 幂等：同一订单奖励积分只发放一次（补偿重试/重复通知不会二次发放）
+        List<PointsRecord> existingEarned = pointsRecordMapper.findByBiz(userId, "ORDER", orderId.toString());
+        if (existingEarned != null && !existingEarned.isEmpty()) {
+            log.info("[PointsService] 订单 {} 奖励积分已发放，跳过重复发放", orderId);
+            return;
+        }
         PointsRule rule = pointsRuleMapper.getByType("ORDER");
         if (rule == null || rule.getStatus() != 1) {
             log.info("[PointsService] 下单积分规则未启用，跳过");
@@ -388,17 +394,29 @@ public class PointsServiceImpl implements PointsService {
      * @param orderId 订单ID
      */
     public void consumeFrozenPointsForOrder(Long userId, Long orderId) {
-        // 从 points_payment 记录中获取已冻结的积分数
+        // 从 points_payment 记录中计算该订单尚未消费/解冻的净冻结积分（幂等保护）
         List<PointsPayment> payments = pointsPaymentMapper.listByOrderAndUser(orderId, userId);
-        int frozenPoints = 0;
+        int frozenTotal = 0;
+        int consumedTotal = 0;
+        int unfrozenTotal = 0;
         BigDecimal frozenAmount = BigDecimal.ZERO;
-        for (PointsPayment p : payments) {
-            if (p.getType() == 1) { // 冻结类型
-                frozenPoints += p.getPoints();
-                frozenAmount = frozenAmount.add(p.getAmount());
+        if (payments != null) {
+            for (PointsPayment p : payments) {
+                if (Integer.valueOf(1).equals(p.getType())) { // 冻结类型
+                    frozenTotal += p.getPoints() == null ? 0 : p.getPoints();
+                    if (p.getAmount() != null) {
+                        frozenAmount = frozenAmount.add(p.getAmount());
+                    }
+                } else if (Integer.valueOf(2).equals(p.getType())) {
+                    consumedTotal += p.getPoints() == null ? 0 : p.getPoints();
+                } else if (Integer.valueOf(4).equals(p.getType())) {
+                    unfrozenTotal += p.getPoints() == null ? 0 : p.getPoints();
+                }
             }
         }
+        int frozenPoints = frozenTotal - consumedTotal - unfrozenTotal;
         if (frozenPoints <= 0) {
+            log.info("[PointsService] 订单 {} 冻结积分已消费/解冻，跳过重复扣减: userId={}", orderId, userId);
             return;
         }
 
@@ -458,13 +476,23 @@ public class PointsServiceImpl implements PointsService {
      */
     public void unfreezePointsForOrder(Long userId, Long orderId) {
         List<PointsPayment> payments = pointsPaymentMapper.listByOrderAndUser(orderId, userId);
-        int frozenPoints = 0;
-        for (PointsPayment p : payments) {
-            if (p.getType() == 1) {
-                frozenPoints += p.getPoints();
+        int frozenTotal = 0;
+        int consumedTotal = 0;
+        int unfrozenTotal = 0;
+        if (payments != null) {
+            for (PointsPayment p : payments) {
+                if (Integer.valueOf(1).equals(p.getType())) {
+                    frozenTotal += p.getPoints() == null ? 0 : p.getPoints();
+                } else if (Integer.valueOf(2).equals(p.getType())) {
+                    consumedTotal += p.getPoints() == null ? 0 : p.getPoints();
+                } else if (Integer.valueOf(4).equals(p.getType())) {
+                    unfrozenTotal += p.getPoints() == null ? 0 : p.getPoints();
+                }
             }
         }
+        int frozenPoints = frozenTotal - consumedTotal - unfrozenTotal;
         if (frozenPoints <= 0) {
+            log.info("[PointsService] 订单 {} 冻结积分已消费/解冻，跳过重复解冻: userId={}", orderId, userId);
             return;
         }
 
@@ -510,20 +538,52 @@ public class PointsServiceImpl implements PointsService {
      * @return 实际退还的积分数
      */
     public int refundPointsForOrder(Long userId, Long orderId, BigDecimal refundRatio) {
+        return refundPointsForOrder(userId, orderId, refundRatio, null);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    /**
+     * 退款退还积分（售后单维度幂等）。同一售后单（refundKey）只退一次，
+     * 且累计退还积分不超过该订单已实际扣除的积分。
+     */
+    public int refundPointsForOrder(Long userId, Long orderId, BigDecimal refundRatio, String refundKey) {
         if (refundRatio == null || refundRatio.compareTo(BigDecimal.ZERO) <= 0) {
             return 0;
         }
-        // 获取该订单实际扣除的积分数
+        String effectiveKey = (refundKey == null || refundKey.isBlank())
+                ? String.valueOf(orderId) : refundKey.trim();
+        String keyedBizId = orderId + ":" + effectiveKey;
+        // 幂等：同一售后单已退还过则直接跳过（补偿重试不会重复退还）
+        List<PointsRecord> existingRefunds = pointsRecordMapper.findByBiz(userId, "ORDER_REFUND", keyedBizId);
+        if (existingRefunds != null && !existingRefunds.isEmpty()) {
+            log.info("[PointsService] 订单 {} 售后 {} 抵扣积分已退还，跳过重复退还", orderId, effectiveKey);
+            return 0;
+        }
+
+        // 获取该订单实际扣除/已退还的积分数
         List<PointsPayment> payments = pointsPaymentMapper.listByOrderAndUser(orderId, userId);
         int consumedPoints = 0;
+        int alreadyRefunded = 0;
         BigDecimal consumedAmount = BigDecimal.ZERO;
-        for (PointsPayment p : payments) {
-            if (p.getType() == 2) { // 实际扣除
-                consumedPoints += p.getPoints();
-                consumedAmount = consumedAmount.add(p.getAmount());
+        if (payments != null) {
+            for (PointsPayment p : payments) {
+                if (Integer.valueOf(2).equals(p.getType())) { // 实际扣除
+                    consumedPoints += p.getPoints() == null ? 0 : p.getPoints();
+                    if (p.getAmount() != null) {
+                        consumedAmount = consumedAmount.add(p.getAmount());
+                    }
+                } else if (Integer.valueOf(3).equals(p.getType())) { // 已退还
+                    alreadyRefunded += p.getPoints() == null ? 0 : p.getPoints();
+                }
             }
         }
         if (consumedPoints <= 0) {
+            return 0;
+        }
+        int remainingRefundable = consumedPoints - alreadyRefunded;
+        if (remainingRefundable <= 0) {
+            log.info("[PointsService] 订单 {} 抵扣积分已全部退还（{}/{}），跳过", orderId, alreadyRefunded, consumedPoints);
             return 0;
         }
 
@@ -533,13 +593,13 @@ public class PointsServiceImpl implements PointsService {
         if (refundPoints <= 0) {
             return 0;
         }
-        // 不超过已消费的积分数
-        refundPoints = Math.min(refundPoints, consumedPoints);
+        // 不超过剩余可退积分数
+        refundPoints = Math.min(refundPoints, remainingRefundable);
 
         // 退还积分：直接 addUserPoints
         String orderNo = getOrderNo(orderId);
 
-        addUserPoints(userId, refundPoints, "ORDER_REFUND", orderId.toString(),
+        addUserPoints(userId, refundPoints, "ORDER_REFUND", keyedBizId,
                 "订单 " + orderNo + " 退款退还积分 +" + refundPoints + "（抵扣 ¥" + consumedAmount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + "，退款比例 " + refundRatio.multiply(BigDecimal.valueOf(100)).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString() + "%）");
 
         // 记录支付追溯

@@ -1,0 +1,20 @@
+[project]
+name = "stellar-rag-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# 起步规则集：语法正确性（E4/E7/E9/F）+ import 排序（I）。
+# 存量代码存在较多 UP/BLE/S 等风格类问题，后续可逐步加入并修复，不一次性阻塞。
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+# 第三方包多数不带 py.typed stub，缺失导入不视为错误
+ignore_missing_imports = true
+# 存量类型错误走"棘轮"治理：CI 记录错误数只允许下降（阈值见 .github/workflows/ci.yml），
+# 不在现阶段强制清零（SQLAlchemy Column 等框架类型噪音需要专门重构才能消除）。

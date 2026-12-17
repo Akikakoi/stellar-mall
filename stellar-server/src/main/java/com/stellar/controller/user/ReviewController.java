@@ -1,12 +1,14 @@
 package com.stellar.controller.user;
 
 import com.stellar.annotation.Idempotent;
+import com.stellar.dto.ReviewSubmitDTO;
 import com.stellar.entity.Review;
 import com.stellar.result.PageResult;
 import com.stellar.result.Result;
 import com.stellar.service.ReviewService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,7 +25,16 @@ public class ReviewController {
     @Idempotent(keyPrefix = "review-submit", windowSeconds = 300)
     @PostMapping
     @ApiOperation("提交评价")
-    public Result<Long> submit(@RequestBody Review review) {
+    public Result<Long> submit(@RequestBody @Valid ReviewSubmitDTO dto) {
+        Review review = Review.builder()
+                .spuId(dto.getSpuId())
+                .skuId(dto.getSkuId())
+                .orderId(dto.getOrderId())
+                .orderNo(dto.getOrderNo() != null ? dto.getOrderNo() : "")
+                .rating(dto.getRating())
+                .content(dto.getContent())
+                .pics(dto.getPics() != null ? dto.getPics() : "")
+                .build();
         return Result.success(reviewService.submit(review));
     }
 

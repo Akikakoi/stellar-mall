@@ -16,19 +16,32 @@ if not defined MVN_CMD if exist "%MVN_BIN_DIR2%\mvn.cmd" ( set "MVN_CMD=%MVN_BIN
 if not defined MVN_CMD if exist "%MVN_BIN_DIR3%\mvn.cmd" ( set "MVN_CMD=%MVN_BIN_DIR3%\mvn.cmd" )
 if not defined MVN_CMD if exist "%MVN_BIN_DIR4%\mvn.cmd" ( set "MVN_CMD=%MVN_BIN_DIR4%\mvn.cmd" )
 
-REM Fallback: search USERPROFILE\.m2 for the newest mvn.cmd
+REM Fallback: search USERPROFILE\.m2\wrapper\dists for any installed Maven (first match)
 if not defined MVN_CMD (
-  for /f "delims=" %%F in ('dir /b /s /a-d "%USERPROFILE%\.m2\wrapper\dists\apache-maven-*\bin\mvn.cmd" 2^>nul ^| sort /r') do (
-    if exist "%%F" (
-      set "MVN_CMD=%%F"
-      goto :mvn_found
+  for /d %%A in ("%USERPROFILE%\.m2\wrapper\dists\apache-maven-*") do (
+    if not defined MVN_CMD (
+      for /d %%B in ("%%~fA\*") do (
+        if not defined MVN_CMD if exist "%%~fB\bin\mvn.cmd" set "MVN_CMD=%%~fB\bin\mvn.cmd"
+        if not defined MVN_CMD (
+          for /d %%C in ("%%~fB\*") do (
+            if not defined MVN_CMD if exist "%%~fC\bin\mvn.cmd" set "MVN_CMD=%%~fC\bin\mvn.cmd"
+          )
+        )
+      )
     )
   )
 )
 :mvn_found
 
+REM Fallback: use mvn from PATH (winget-installed Maven lands here)
 if not defined MVN_CMD (
-  echo [mvnw] ERROR: Apache Maven not found in USERPROFILE\.m2\wrapper\dists
+  for /f "delims=" %%F in ('where mvn.cmd 2^>nul') do (
+    if not defined MVN_CMD set "MVN_CMD=%%F"
+  )
+)
+
+if not defined MVN_CMD (
+  echo [mvnw] ERROR: Apache Maven not found in USERPROFILE\.m2\wrapper\dists or on PATH
   echo          Please install Maven once, e.g.: winget install Apache.Maven
   echo          Or run the official mvnw wrapper once so it downloads into .m2 cache.
   exit /b 2

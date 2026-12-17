@@ -5,6 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -86,11 +88,12 @@ public class RedisLockUtil {
 
     /**
      * 判断 Redis 是否可用。
+     * ping() 返回的是 "PONG" 字符串而非 Boolean；用 execute 回调还能保证连接被正确释放。
      */
     public boolean isAvailable() {
         try {
-            return Boolean.TRUE.equals(stringRedisTemplate.getConnectionFactory()
-                    .getConnection().ping());
+            String pong = stringRedisTemplate.execute((RedisCallback<String>) RedisConnection::ping);
+            return "PONG".equalsIgnoreCase(pong);
         } catch (Exception e) {
             return false;
         }

@@ -10,6 +10,7 @@ import com.stellar.service.AfterSaleService;
 import com.stellar.vo.AfterSaleVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -47,7 +48,7 @@ public class AfterSaleAdminController {
 @RequireRole({1, 2, 3})
     @PostMapping("/audit")
     @ApiOperation("审核售后单")
-    public Result<Void> audit(@RequestBody AfterSaleAuditDTO dto) {
+    public Result<Void> audit(@RequestBody @Valid AfterSaleAuditDTO dto) {
         Long empId = BaseContext.getCurrentId();
         afterSaleService.audit(empId, dto);
         return Result.success();

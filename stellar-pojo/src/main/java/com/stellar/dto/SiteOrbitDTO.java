@@ -1,5 +1,8 @@
 package com.stellar.dto;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.List;
@@ -15,5 +18,6 @@ import java.util.List;
 public class SiteOrbitDTO {
 
     /** 环绕商品候选池 SPU ID 列表（最多 20 个） */
-    private List<Long> spuIds;
+    @Size(max = 20, message = "环绕商品最多 20 个")
+    private List<@NotNull(message = "商品ID不能为空") @Positive(message = "商品ID必须为正数") Long> spuIds;
 }

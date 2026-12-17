@@ -4,6 +4,7 @@ import com.stellar.annotation.Idempotent;
 import com.stellar.annotation.RequireRole;
 import com.stellar.dto.PointsAdjustDTO;
 import com.stellar.dto.PointsProductSaveDTO;
+import com.stellar.dto.PointsRuleSaveDTO;
 import com.stellar.entity.PointsRule;
 import com.stellar.result.PageResult;
 import com.stellar.result.Result;
@@ -39,8 +40,8 @@ public class PointsAdminController {
     @PostMapping("/rules")
     @ApiOperation("保存积分规则")
     @RequireRole({1, 2})
-    public Result<String> saveRule(@RequestBody PointsRule rule) {
-        pointsService.saveRule(rule);
+    public Result<String> saveRule(@RequestBody @Valid PointsRuleSaveDTO dto) {
+        pointsService.saveRule(dto.toEntity());
         return Result.success();
     }
 

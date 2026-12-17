@@ -6,6 +6,10 @@ import com.stellar.result.Result;
 import com.stellar.service.ReviewService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -33,9 +37,16 @@ public class ReviewAdminController {
 @RequireRole({1, 2, 3})
     @PostMapping("/{id}/reply")
     @ApiOperation("回复评价")
-    public Result<String> reply(@PathVariable Long id, @RequestBody java.util.Map<String, String> body) {
-        reviewService.reply(id, body.get("reply"));
+    public Result<String> reply(@PathVariable Long id, @RequestBody @Valid ReplyRequest body) {
+        reviewService.reply(id, body.getReply());
         return Result.success();
+    }
+
+    @Data
+    public static class ReplyRequest {
+        @NotNull(message = "回复内容不能为空")
+        @Size(max = 500, message = "回复内容长度不能超过500个字符")
+        private String reply;
     }
 
 @RequireRole({1, 2, 3})

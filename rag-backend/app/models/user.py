@@ -1,7 +1,9 @@
 """用户模型。"""
-from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, Enum as SAEnum
 import enum
+from datetime import datetime
+
+from sqlalchemy import Boolean, Column, DateTime, Integer, String
+from sqlalchemy import Enum as SAEnum
 
 from app.core.database import Base
 

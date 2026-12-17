@@ -22,6 +22,7 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      # 门禁已内联在 mvn test 里：JaCoCo 覆盖率阈值（LINE 49% / BRANCH 36%）+ SpotBugs High 级缺陷阻断
       - name: Build & test
         run: mvn test -pl stellar-server -am --batch-mode
 
@@ -44,6 +45,7 @@ jobs:
       STELLAR_ADMIN_SECRET_KEY: ci-admin-secret-key-for-tests-0123456789
       STELLAR_USER_SECRET_KEY: ci-user-secret-key-for-tests-0123456789
       STELLAR_RAG_INTERNAL_SYNC_SECRET: ci-rag-sync-secret-0123456789
+      DATABASE_URL: mysql+pymysql://ci:ci@127.0.0.1:3306/stellar_mall?charset=utf8mb4
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
     steps:
@@ -60,8 +62,22 @@ jobs:
       - name: Install CI test dependencies
         run: pip install -r requirements-ci.txt
 
-      - name: Run RAG tests
-        run: python -m pytest tests -q
+      - name: Ruff lint
+        run: python -m ruff check app tests
+
+      # 类型检查走棘轮：存量 115 个错误暂不阻塞，但新代码不允许让错误数增加。
+      # 逐步修复后调低这里的上限，最终目标是清零。
+      - name: Mypy type check (ratchet)
+        run: |
+          set -o pipefail
+          output=$(python -m mypy app 2>&1) || true
+          echo "$output" | tail -1
+          errors=$(printf '%s\n' "$output" | grep -c " error: " || true)
+          echo "mypy errors: $errors (baseline limit: 115)"
+          test "$errors" -le 115
+
+      - name: Run RAG tests with coverage
+        run: python -m pytest tests -q --cov=app --cov-report=term --cov-fail-under=28
 
   # ── 前端：vitest 单测 ──
   frontend-test:
@@ -82,19 +98,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       - name: Type check
         run: npm run typecheck
 
-      - name: Run tests
-        run: npm test
-
-      - name: Upload coverage
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-coverage
-          path: frontend/coverage/
-          if-no-files-found: ignore
+      # 覆盖率阈值配置在 vitest.config.js（低于阈值直接失败）
+      - name: Run tests with coverage
+        run: npm run test:coverage
 
   # ── 前端 E2E：Playwright smoke，API 本地 mock（不依赖 Java/RAG/MySQL） ──
   frontend-e2e:
@@ -231,10 +243,197 @@ jobs:
       - name: Run backend e2e
         run: python3 scripts/backend_e2e.py
 
+      # 前后端接口契约快照：校验关键接口响应字段与 frontend/src/types 对齐，
+      # 防止后端改字段名时 mock 测试全绿但真实联调失败。
+      - name: API contract check
+        run: python3 scripts/contract_check.py
+
       - name: Upload backend log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-e2e-log
           path: backend-e2e.log
+          if-no-files-found: ignore
+
+  # ── ES 8 实机兼容性：自建带 IK 插件的 ES 8.13.4，只跑 Es8LiveCompatibilityIT ──
+  # 该 IT 走测试自带的 H2 + 内嵌 Redis，不需要 MySQL/Redis service。
+  # 只跑单个测试时 JaCoCo 覆盖率门禁必然不达标，因此本 job 跳过 jacoco 与 spotbugs。
+  backend-es-it:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build ES image with IK plugin
+        run: docker build -f docker/Dockerfile.es -t stellar-es:8.13.4 docker
+
+      - name: Start ES
+        run: |
+          # ES 绑定非回环地址时会跑 bootstrap 检查，runner 默认 vm.max_map_count 不够
+          sudo sysctl -w vm.max_map_count=262144
+          docker run -d --name stellar-es-it -p 9200:9200 \
+            -e discovery.type=single-node \
+            -e xpack.security.enabled=false \
+            -e ES_JAVA_OPTS="-Xms512m -Xmx512m" \
+            stellar-es:8.13.4
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:9200/_cluster/health > /dev/null; then
+              echo "es ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "es failed to start" >&2
+          docker logs stellar-es-it >&2
+          exit 1
+
+      - name: Run ES live compatibility IT
+        run: |
+          mvn test -pl stellar-server -am --batch-mode \
+            -Dtest=Es8LiveCompatibilityIT \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dstellar.es8.it=true \
+            -Djacoco.skip=true \
+            -Dspotbugs.skip=true
+
+      - name: Upload surefire reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-es-it-surefire
+          path: stellar-server/target/surefire-reports/
+          if-no-files-found: ignore
+
+      - name: Dump ES logs
+        if: failure()
+        run: docker logs stellar-es-it
+
+  # ── 前端 E2E（真实后端）：Playwright 驱动 Vite + 真实 Java API ──
+  # 与 backend-e2e 共用同一套 service 与种子，但独立 job：前端失败不会盖住后端链路信号。
+  frontend-e2e-live:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: stellar_mall
+          MYSQL_USER: stellar
+          MYSQL_PASSWORD: stellar
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      STELLAR_ADMIN_SECRET_KEY: ci-admin-secret-key-for-tests-0123456789
+      STELLAR_USER_SECRET_KEY: ci-user-secret-key-for-tests-0123456789
+      STELLAR_RAG_INTERNAL_SYNC_SECRET: ci-rag-sync-secret-0123456789
+      CI_DB_HOST: 127.0.0.1
+      CI_DB_PORT: "3306"
+      CI_DB_USER: stellar
+      CI_DB_PASSWORD: stellar
+      CI_REDIS_HOST: 127.0.0.1
+      CI_REDIS_PORT: "6379"
+      # 同 backend-e2e：ES 不可达，搜索稳定走 MySQL 降级
+      CI_ES_URI: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      - name: Build backend jar
+        run: mvn -q -pl stellar-server -am -DskipTests package --batch-mode
+
+      - name: Locate MySQL service container
+        run: |
+          CID=$(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /mysql/ {print $1; exit}')
+          if [ -z "$CID" ]; then
+            echo "MySQL service container not found" >&2
+            docker ps >&2
+            exit 1
+          fi
+          echo "MYSQL_CONTAINER=$CID" >> "$GITHUB_ENV"
+
+      - name: Import schema and seed
+        run: |
+          docker exec -e MYSQL_PWD=stellar -i "$MYSQL_CONTAINER" \
+            mysql --default-character-set=utf8mb4 -ustellar stellar_mall \
+            < stellar-server/src/main/resources/sql/stellar_mall_schema_current.sql
+          docker exec -e MYSQL_PWD=stellar -i "$MYSQL_CONTAINER" \
+            mysql --default-character-set=utf8mb4 -ustellar stellar_mall \
+            < stellar-server/src/main/resources/sql/stellar_mall_init_data.sql
+          docker exec -e MYSQL_PWD=stellar -i "$MYSQL_CONTAINER" \
+            mysql --default-character-set=utf8mb4 -ustellar stellar_mall \
+            < scripts/ci_seed.sql
+
+      - name: Start backend
+        run: |
+          nohup java -jar stellar-server/target/stellar-server-*.jar --spring.profiles.active=ci > backend-e2e.log 2>&1 &
+          echo $! > backend.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8082/health > /dev/null; then
+              echo "backend ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "backend failed to start" >&2
+          cat backend-e2e.log >&2
+          exit 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run live e2e (real backend)
+        working-directory: frontend
+        run: npx playwright test e2e/smoke.spec.js e2e/flows/order-flow.spec.js
+        env:
+          PLAYWRIGHT_VIDEO: "off"
+
+      - name: Upload backend log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-e2e-live-backend-log
+          path: backend-e2e.log
+          if-no-files-found: ignore
+
+      - name: Upload playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-e2e-live-results
+          path: frontend/test-results/
           if-no-files-found: ignore

@@ -9,6 +9,7 @@ import com.stellar.service.WalletService;
 import com.stellar.vo.WalletVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -33,7 +34,7 @@ public class WalletController {
     @Idempotent(keyPrefix = "wallet-recharge", windowSeconds = 600)
     @PostMapping("/recharge")
     @ApiOperation("模拟充值（仅增加站内虚拟余额）")
-    public Result<WalletVO> recharge(@RequestBody WalletRechargeDTO dto) {
+    public Result<WalletVO> recharge(@RequestBody @Valid WalletRechargeDTO dto) {
         Long userId = BaseContext.getCurrentId();
         return Result.success(walletService.recharge(userId, dto));
     }

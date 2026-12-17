@@ -22,6 +22,8 @@
         <result property="maxAttempt"    column="max_attempt"/>
         <result property="lastTryTime"   column="last_try_time"/>
         <result property="lastErrorMsg"  column="last_error_msg"/>
+        <result property="lockedUntil"   column="locked_until"/>
+        <result property="nextRetryTime" column="next_retry_time"/>
         <result property="payloadJson"   column="payload_json"/>
         <result property="createTime"    column="create_time"/>
         <result property="createUser"    column="create_user"/>
@@ -35,11 +37,11 @@
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO stellar_rag_sync_outbox (
             biz_type, biz_id, op_type, synced, failed, retry_count, max_attempt,
-            last_try_time, last_error_msg, payload_json,
+            last_try_time, last_error_msg, locked_until, next_retry_time, payload_json,
             create_time, create_user, update_time, update_user
         ) VALUES (
             #{bizType}, #{bizId}, #{opType}, #{synced}, #{failed}, #{retryCount}, #{maxAttempt},
-            #{lastTryTime}, #{lastErrorMsg}, #{payloadJson},
+            #{lastTryTime}, #{lastErrorMsg}, #{lockedUntil}, #{nextRetryTime}, #{payloadJson},
             #{createTime}, #{createUser}, #{updateTime}, #{updateUser}
         )
     </insert>
@@ -57,6 +59,8 @@
             <if test="maxAttempt != null">max_attempt = #{maxAttempt},</if>
             <if test="lastTryTime != null">last_try_time = #{lastTryTime},</if>
             <if test="lastErrorMsg != null">last_error_msg = #{lastErrorMsg},</if>
+            <if test="lockedUntil != null">locked_until = #{lockedUntil},</if>
+            <if test="nextRetryTime != null">next_retry_time = #{nextRetryTime},</if>
             <if test="payloadJson != null">payload_json = #{payloadJson},</if>
             update_time = #{updateTime},
             update_user = #{updateUser}
@@ -64,25 +68,43 @@
         WHERE id = #{id}
     </update>
 
-    <!-- 标记同步成功（同时记录本次尝试时间） -->
+    <!-- 标记同步成功（同时记录本次尝试时间，清空失败标记/租约/退避时间） -->
     <update id="markSynced">
         UPDATE stellar_rag_sync_outbox
-        SET synced      = 1,
-            retry_count = #{retryCount},
-            last_try_time = #{lastTryTime},
-            update_time   = NOW()
+        SET synced          = 1,
+            failed          = 0,
+            retry_count     = #{retryCount},
+            last_try_time   = #{lastTryTime},
+            last_error_msg  = '',
+            locked_until    = NULL,
+            next_retry_time = NULL,
+            update_time     = NOW()
         WHERE id = #{id}
     </update>
 
-    <!-- 标记一次失败尝试（累计重试次数、记录错误与失败标记） -->
+    <!-- 标记一次失败尝试（累计重试次数、记录错误与失败标记，清空租约并设置退避时间） -->
     <update id="markFailedOnce">
         UPDATE stellar_rag_sync_outbox
-        SET retry_count   = #{retryCount},
-            last_try_time = #{lastTryTime},
-            last_error_msg = #{lastErrorMsg},
-            failed        = #{failed},
+        SET retry_count     = #{retryCount},
+            last_try_time   = #{lastTryTime},
+            last_error_msg  = #{lastErrorMsg},
+            failed          = #{failed},
+            locked_until    = NULL,
+            next_retry_time = #{nextRetryTime},
+            update_time     = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- 原子抢占处理租约：未同步、未失败、且无有效租约时可将 locked_until 设为本轮租约 -->
+    <update id="claimForProcessing">
+        UPDATE stellar_rag_sync_outbox
+        SET locked_until  = #{lockedUntil},
+            last_try_time = #{now},
             update_time   = NOW()
         WHERE id = #{id}
+          AND synced = 0
+          AND failed = 0
+          AND (locked_until IS NULL OR locked_until &lt; #{now})
     </update>
 
     <!-- =========================== get/list =========================== -->
@@ -90,10 +112,12 @@
         SELECT * FROM stellar_rag_sync_outbox WHERE id = #{id} LIMIT 1
     </select>
 
-    <!-- 同步任务取待处理事件：未同步且未失败，按写入顺序取前 N 条 -->
+    <!-- 同步任务取待处理事件：未同步、未失败、已到重试时间且未被租约占用，按写入顺序取前 N 条 -->
     <select id="listPending" resultMap="OutboxMap">
         SELECT * FROM stellar_rag_sync_outbox
         WHERE synced = 0 AND failed = 0
+          AND (next_retry_time IS NULL OR next_retry_time &lt;= #{now})
+          AND (locked_until IS NULL OR locked_until &lt; #{now})
         ORDER BY id ASC
         LIMIT #{limit}
     </select>
@@ -106,17 +130,27 @@
         LIMIT #{offset}, #{limit}
     </select>
 
-    <!-- 重置为待处理（人工重试/恢复失败事件） -->
+    <!-- 重置为待处理（人工重试/恢复失败事件）；有效租约期内拒绝抢占 -->
     <update id="resetForRetry">
         UPDATE stellar_rag_sync_outbox
-        SET synced = 0,
-            failed = 0,
-            retry_count = 0,
-            last_try_time = NULL,
-            last_error_msg = '',
-            update_time = NOW()
+        SET synced          = 0,
+            failed          = 0,
+            retry_count     = 0,
+            last_try_time   = NULL,
+            last_error_msg  = '',
+            locked_until    = NULL,
+            next_retry_time = #{now},
+            update_time     = NOW()
         WHERE id = #{id}
+          AND (locked_until IS NULL OR locked_until &lt;= #{now})
     </update>
+
+    <!-- 清理已同步成功且早于 cutoff 的历史记录 -->
+    <delete id="deleteSyncedBefore">
+        DELETE FROM stellar_rag_sync_outbox
+        WHERE synced = 1
+          AND update_time &lt; #{cutoff}
+    </delete>
 
     <!-- =========================== 管理端：全局统计 + 全量分页 =========================== -->
 

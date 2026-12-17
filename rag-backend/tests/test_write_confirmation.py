@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 from app.agent.tool_registry import INTENT_TO_TOOL, is_confirmed

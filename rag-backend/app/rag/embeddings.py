@@ -14,6 +14,7 @@
     这里用 _CachedEmbeddings 包一层线程安全 LRU，对 embed_query 做文本级去重。
 """
 from __future__ import annotations
+
 import threading
 from collections import OrderedDict
 from typing import List

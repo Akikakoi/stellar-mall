@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from loguru import logger
 
+from loguru import logger
 
 # 模块加载时做一个「最小可用」的 stdout logger，避免 config.model_post_init
 # 或其它启动早期代码调用 logger 时丢失日志。真实配置由 setup_logger 覆盖。

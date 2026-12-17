@@ -5,7 +5,7 @@ spring:
   datasource:
     druid:
       driver-class-name: com.mysql.cj.jdbc.Driver
-      url: jdbc:mysql://${CI_DB_HOST:127.0.0.1}:${CI_DB_PORT:3306}/${CI_DB_NAME:stellar_mall}?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true&allowMultiQueries=true
+      url: jdbc:mysql://${CI_DB_HOST:127.0.0.1}:${CI_DB_PORT:3306}/${CI_DB_NAME:stellar_mall}?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true
       username: ${CI_DB_USER:stellar}
       password: ${CI_DB_PASSWORD:stellar}
   data:

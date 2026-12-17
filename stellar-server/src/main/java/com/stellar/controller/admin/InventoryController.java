@@ -2,12 +2,14 @@ package com.stellar.controller.admin;
 
 import com.stellar.annotation.Idempotent;
 import com.stellar.annotation.RequireRole;
+import com.stellar.dto.StockUpdateDTO;
 import com.stellar.exception.BaseException;
 import com.stellar.result.PageResult;
 import com.stellar.result.Result;
 import com.stellar.service.InventoryService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -40,16 +42,8 @@ public class InventoryController {
     @RequireRole({1, 2})
     @PutMapping("/stock")
     @ApiOperation("调整单个 SKU 库存（自动记录流水）")
-    public Result<String> updateStock(@RequestBody Map<String, Object> body) {
-        Object skuIdVal = body.get("skuId");
-        if (skuIdVal == null) {
-            throw new BaseException("skuId 不能为空");
-        }
-        Long skuId = Long.valueOf(skuIdVal.toString());
-        Integer delta = body.get("delta") != null ? Integer.valueOf(body.get("delta").toString()) : null;
-        Integer warnStock = body.get("warnStock") != null ? Integer.valueOf(body.get("warnStock").toString()) : null;
-        String remark = body.get("remark") != null ? body.get("remark").toString() : null;
-        inventoryService.updateStock(skuId, delta, warnStock, remark);
+    public Result<String> updateStock(@RequestBody @Valid StockUpdateDTO body) {
+        inventoryService.updateStock(body.getSkuId(), body.getDelta(), body.getWarnStock(), body.getRemark());
         return Result.success();
     }
 

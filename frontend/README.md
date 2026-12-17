@@ -36,13 +36,13 @@ npm run build
 npm run preview
 
 # 类型检查（vue-tsc）
-npm run type-check
+npm run typecheck
 
 # 单元测试（Vitest）
 npm run test
 
 # 端到端测试（Playwright）
-npm run e2e
+npm run test:e2e
 ```
 
 ## 代理配置 (devServer proxy)
@@ -116,8 +116,8 @@ frontend/
 │   │                           #  商品评价、售后、优惠券、库存、积分、Banner、
 │   │                           #  首页模块、知识库、ChatBI、员工、回收站、系统设置等）
 │   ├── App.vue
-│   └── main.ts
-├── __tests__/                  # Vitest 单元测试
+│   ├── main.ts
+│   └── __tests__/              # Vitest 单元测试
 ├── e2e/                        # Playwright 端到端测试
 ├── index.html
 ├── vite.config.js

@@ -13,7 +13,6 @@ type Theme = 'dark' | 'light'
 const theme = ref<Theme>(THEMES.DARK)
 let initialized = false
 let mediaQueryListener: ((e: MediaQueryListEvent) => void) | null = null
-let transitionLockTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 圆形擦除：扩散与淡出的时长（与 --dur-4 / --dur-3 同一档） */
 const WIPE_SPREAD_MS = 480
@@ -56,7 +55,6 @@ export function applyThemeToDOM(value: Theme) {
   // 1) 加锁（禁用全站过渡）并强制回流，确保锁先于主题变更提交到计算样式
   root.classList.add('theme-switching')
   void root.offsetWidth
-  if (transitionLockTimer) clearTimeout(transitionLockTimer)
 
   // 2) 翻转主题：锁与主题 class 同帧生效 → 直接变色
   root.classList.toggle('theme-dark', isDark)

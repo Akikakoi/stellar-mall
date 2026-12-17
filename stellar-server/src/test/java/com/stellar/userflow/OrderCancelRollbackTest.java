@@ -11,6 +11,7 @@ import com.stellar.service.WalletService;
 import com.stellar.service.NotificationService;
 import com.stellar.service.PointsFacade;
 import com.stellar.service.PointsService;
+import com.stellar.service.SalesFacade;
 import com.stellar.service.impl.OrderServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +62,8 @@ class OrderCancelRollbackTest {
     private PointsService pointsService;
     @Mock
     private PointsFacade pointsFacade;
+    @Mock
+    private SalesFacade salesFacade;
 
     @InjectMocks
     private OrderServiceImpl orderService;

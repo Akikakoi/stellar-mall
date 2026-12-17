@@ -28,8 +28,14 @@ try:
 except Exception:
     pass
 
-DB = dict(host="127.0.0.1", port=3306, user="stellar", password="123456",
-          database="stellar_mall", charset="utf8mb4")
+DB = dict(
+    host=os.environ.get("DB_HOST", "127.0.0.1"),
+    port=int(os.environ.get("DB_PORT", "3306")),
+    user=os.environ.get("DB_USER", "stellar"),
+    password=os.environ.get("DB_PASSWORD", ""),
+    database=os.environ.get("DB_NAME", "stellar_mall"),
+    charset="utf8mb4",
+)
 SCENES = ("recommend_home", "recommend_detail", "recommend_cart")
 
 

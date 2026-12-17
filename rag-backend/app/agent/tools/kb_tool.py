@@ -1,12 +1,13 @@
-from langchain_core.tools import tool
-from typing import List, Optional
-from collections import defaultdict
 import re
+from collections import defaultdict
+from typing import List, Optional
+
+from langchain_core.tools import tool
 
 from app.config import settings
 from app.core.logger import logger
-from app.rag.retriever import hybrid_retrieve, rerank, _matches_tag_filter, _get_all_docs_cached
 from app.rag.chains import _fix_garbled_tags
+from app.rag.retriever import _get_all_docs_cached, _matches_tag_filter, hybrid_retrieve, rerank
 
 
 def _clean_product_name(doc_name: str) -> str:
@@ -73,7 +74,7 @@ def _norm_name(s: str) -> str:
 
 def kb_specs_for_products(query: str, product_names: List[str],
                           spec_keywords: List[str], per_product: int = 3) -> dict:
-    """多商品规格批量检索：一次全量拉取 ChromaDB 后按商品名分组打分。
+    """多商品规格批量检索：一次全量拉取知识库文档（ES）后按商品名分组打分。
 
     用于替代「逐商品调用 hybrid_retrieve」的 N+1 模式（原方案 1/2/3 最多
     13 次向量检索）：与 kb_spec_compare 同思路，全库只 get 一次，不走向量搜索。
@@ -192,7 +193,7 @@ def _ranked_to_result(query: str, ranked) -> dict:
 
 def kb_spec_compare(query: str, tags_filter: List[str], spec_keywords: List[str],
                     per_product: int = 3) -> dict:
-    """规格比较专用检索：直接从 ChromaDB 拉全部品类文档，不走任何向量搜索。
+    """规格比较专用检索：直接从知识库全量文档拉取，不走任何向量搜索。
 
     向量搜索的 top-K 排名对自然语言问句 vs 结构化 spec 极不友好，
     经常漏掉大量品类内文档。改为：取全量 -> Python 标签过滤 ->

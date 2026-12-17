@@ -8,6 +8,10 @@
 stellar:
   cors:
     allowed-origins: ${STELLAR_CORS_ALLOWED_ORIGINS:}
+  # 生产环境强制 ChatBI 走专用只读账号（仅 8 张白名单表 SELECT 权限），禁止回退主数据源。
+  # 必须通过环境变量 CHATBI_DB_URL / CHATBI_DB_USERNAME / CHATBI_DB_PASSWORD 注入，缺失则启动失败。
+  chatbi:
+    require-readonly: true
 
 # ---------- 生产环境 MyBatis：关闭 SQL 日志，禁用控制台输出 ----------
 mybatis:

@@ -1,14 +1,14 @@
 """会话服务（最小实现）。"""
 from __future__ import annotations
+
 from datetime import datetime
 from typing import List, Optional
+
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BizError
-from app.models import Conversation, Message, User, MessageRole
-from app.schemas import (
-    ConversationCreateReq, ConversationInfo, ConversationDetail
-)
+from app.models import Conversation, Message, MessageRole, User
+from app.schemas import ConversationCreateReq, ConversationDetail, ConversationInfo
 
 
 class ConversationService:

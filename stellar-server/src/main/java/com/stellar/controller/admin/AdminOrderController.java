@@ -7,11 +7,12 @@ import com.stellar.result.Result;
 import com.stellar.service.OrderService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 /**
  * 管理端订单 Controller：/admin/order。
@@ -44,11 +45,19 @@ public class AdminOrderController {
 @RequireRole({1, 2})
     @PostMapping("/{id}/ship")
     @ApiOperation("发货：PAID → SHIPPED，可传入物流信息并自动通知用户")
-    public Result<String> ship(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
-        String trackingNo = body != null ? body.get("trackingNo") : null;
-        String deliveryCompany = body != null ? body.get("deliveryCompany") : null;
+    public Result<String> ship(@PathVariable Long id, @RequestBody(required = false) @Valid ShipRequest body) {
+        String trackingNo = body != null ? body.getTrackingNo() : null;
+        String deliveryCompany = body != null ? body.getDeliveryCompany() : null;
         orderService.ship(id, trackingNo, deliveryCompany);
         return Result.success();
+    }
+
+    @Data
+    public static class ShipRequest {
+        @Size(max = 64, message = "物流单号长度不能超过64个字符")
+        private String trackingNo;
+        @Size(max = 32, message = "物流公司长度不能超过32个字符")
+        private String deliveryCompany;
     }
 
 @RequireRole({1, 2})

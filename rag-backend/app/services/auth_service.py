@@ -1,14 +1,16 @@
 """认证服务层。"""
 from __future__ import annotations
-from typing import Optional
+
 from datetime import datetime
-from sqlalchemy.orm import Session
+from typing import Optional
+
 from fastapi import Request
+from sqlalchemy.orm import Session
 
 from app.core.exceptions import BizError
-from app.core.security import verify_password, hash_password, create_token_pair, decode_token
+from app.core.security import create_token_pair, decode_token, hash_password, verify_password
 from app.models import User, UserRole
-from app.schemas import UserRegisterReq, UserLoginReq, ChangePasswordReq, RefreshTokenReq
+from app.schemas import ChangePasswordReq, RefreshTokenReq, UserLoginReq, UserRegisterReq
 from app.services.operation_log_service import log_operation
 
 

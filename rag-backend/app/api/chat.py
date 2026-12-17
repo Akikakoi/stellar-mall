@@ -1,5 +1,6 @@
 """问答路由：统一走 Agent 智能体模式，AI 自动判断是否调用工具。"""
 from __future__ import annotations
+
 import json
 import time
 
@@ -13,7 +14,7 @@ from app.core.exceptions import ok
 from app.core.logger import logger
 from app.core.rate_limiter import rate_limit
 from app.dependencies import get_current_user
-from app.models import User, MessageRole
+from app.models import MessageRole, User
 from app.schemas import ChatReq
 
 router = APIRouter(prefix="/chat")
@@ -32,8 +33,8 @@ async def chat(
     db: Session = Depends(get_db),
 ):
     # 统一使用 Agent 模式：AI 自动判断是纯知识库检索还是调用业务工具
-    from app.services.conversation_service import ConversationService
     from app.services.agent_service import AgentChatService
+    from app.services.conversation_service import ConversationService
 
     # 从 header 中提取 mall token
     mall_token = None

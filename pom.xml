@@ -40,6 +40,11 @@
         <hutool>5.8.32</hutool>
         <!-- 拼音转换（搜索纠错：同音字匹配） -->
         <pinyin4j>2.5.1</pinyin4j>
+        <!-- 测试质量工具：覆盖率（JaCoCo）+ 静态缺陷扫描（SpotBugs） -->
+        <jacoco.version>0.8.13</jacoco.version>
+        <spotbugs.plugin.version>4.8.6.6</spotbugs.plugin.version>
+        <!-- 未启用 JaCoCo 时 surefire 的 @{argLine} 占位符兜底，避免字面量传给 JVM -->
+        <argLine></argLine>
     </properties>
 
     <dependencyManagement>
@@ -160,6 +165,30 @@
     </dependencyManagement>
 
     <build>
+        <plugins>
+            <!-- JaCoCo：prepare-agent 注入覆盖率探针到 surefire；report 在 test 阶段产出 HTML/XML 报告。
+                 覆盖率门禁（jacoco:check）只在 stellar-server 模块启用，纯 DTO 模块不参与。 -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
         <pluginManagement>
             <plugins>
                 <plugin>
@@ -189,13 +218,25 @@
                         </annotationProcessorPaths>
                     </configuration>
                 </plugin>
+                <!-- SpotBugs：静态缺陷扫描（核心模块在 stellar-server/pom.xml 里启用） -->
+                <plugin>
+                    <groupId>com.github.spotbugs</groupId>
+                    <artifactId>spotbugs-maven-plugin</artifactId>
+                    <version>${spotbugs.plugin.version}</version>
+                    <configuration>
+                        <effort>Max</effort>
+                        <!-- 只拦截 High priority 缺陷，起步避免历史代码噪音淹没 CI -->
+                        <threshold>High</threshold>
+                    </configuration>
+                </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.1.2</version>
                     <configuration>
                         <useSystemClassLoader>false</useSystemClassLoader>
-                        <argLine>--add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Dnet.bytebuddy.experimental=true</argLine>
+                        <!-- @{argLine} 由 JaCoCo prepare-agent 注入（覆盖率 agent），其余参数保持不变 -->
+                        <argLine>@{argLine} --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Dnet.bytebuddy.experimental=true</argLine>
                     </configuration>
                 </plugin>
             </plugins>

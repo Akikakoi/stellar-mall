@@ -1,0 +1,136 @@
+{
+  "_comment": "前端 ↔ 后端关键接口的响应契约快照。schema 是『子集匹配』：响应必须包含这里声明的字段且类型一致；多余字段忽略；值为 null 时跳过类型校验。字段命名对齐 frontend/src/types/models.ts 中前端实际消费的形状。修改后端 VO 字段名/删除字段前，先同步这里。",
+  "login": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "userId": "number",
+      "token": "string",
+      "refreshToken": "string"
+    }
+  },
+  "user_me": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "id": "number",
+      "email": "string",
+      "status": "number"
+    }
+  },
+  "spu_page": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "total": "number",
+      "records": [
+        {
+          "id": "number",
+          "name": "string",
+          "status": "number",
+          "minPrice": "number"
+        }
+      ]
+    }
+  },
+  "spu_detail": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "id": "number",
+      "name": "string",
+      "status": "number",
+      "skuList": [
+        {
+          "id": "number",
+          "spuId": "number",
+          "name": "string",
+          "price": "number",
+          "stock": "number"
+        }
+      ]
+    }
+  },
+  "cart_list": {
+    "code": "number",
+    "msg": "string",
+    "data": [
+      {
+        "id": "number",
+        "skuId": "number",
+        "spuId": "number",
+        "qty": "number",
+        "checked": "number",
+        "spuName": "string",
+        "skuPrice": "number",
+        "skuStatus": "number",
+        "stock": "number"
+      }
+    ]
+  },
+  "order_detail": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "id": "number",
+      "orderNo": "string",
+      "status": "string",
+      "statusCode": "number",
+      "totalAmount": "number",
+      "payAmount": "number",
+      "createTime": "string",
+      "items": [
+        {
+          "id": "number",
+          "spuId": "number",
+          "skuId": "number",
+          "spuName": "string",
+          "price": "number",
+          "qty": "number",
+          "subtotal": "number"
+        }
+      ]
+    }
+  },
+  "order_list": {
+    "code": "number",
+    "msg": "string",
+    "data": [
+      {
+        "id": "number",
+        "orderNo": "string",
+        "status": "string",
+        "statusCode": "number",
+        "totalAmount": "number",
+        "payAmount": "number",
+        "createTime": "string"
+      }
+    ]
+  },
+  "recommend": {
+    "code": "number",
+    "msg": "string",
+    "data": {
+      "strategy": "string",
+      "personalized": "boolean",
+      "items": [
+        {
+          "id": "number",
+          "name": "string",
+          "minPrice": "number"
+        }
+      ]
+    }
+  },
+  "category_list": {
+    "code": "number",
+    "msg": "string",
+    "data": [
+      {
+        "id": "number",
+        "name": "string",
+        "status": "number"
+      }
+    ]
+  }
+}

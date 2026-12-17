@@ -1,5 +1,6 @@
 package com.stellar.dto;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -12,5 +13,6 @@ import lombok.Data;
 public class SiteBgDTO {
 
     /** 背景图 URL（空 = 恢复默认） */
+    @Size(max = 2048, message = "背景图地址长度不能超过2048个字符")
     private String bgImage;
 }

@@ -118,13 +118,13 @@ def _ensure_stellar_shadow_user_in_db(
             db.commit()
             db.refresh(new_user)
             return new_user
-        except Exception:  # noqa: 唯一键冲突（之前已插入过）/ DB 异常 → 回滚再查
+        except Exception:  # 唯一键冲突（之前已插入过）/ DB 异常 → 回滚再查
             db.rollback()
             existing = db.query(User).filter(User.username == username).first()
             if existing is not None and existing.is_active:
                 return existing
             return None
-    except Exception:  # noqa: 任何级别的异常（连表都不存在等）都静默不影响主流程
+    except Exception:  # 任何级别的异常（连表都不存在等）都静默不影响主流程
         return None
 
 
@@ -142,7 +142,7 @@ def _user_from_stellar(payload: dict, db: Session) -> Optional[User]:
         existing: Optional[User] = None
         try:
             existing = db.query(User).filter(User.username == username).first()
-        except Exception:  # noqa: users 表不存在 / DB 挂了 → 忽略
+        except Exception:  # users 表不存在 / DB 挂了 → 忽略
             existing = None
         if existing is not None and existing.is_active:
             return existing

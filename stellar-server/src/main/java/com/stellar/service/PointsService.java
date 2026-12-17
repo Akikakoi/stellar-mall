@@ -68,6 +68,14 @@ public interface PointsService {
     int refundPointsForOrder(Long userId, Long orderId, BigDecimal refundRatio);
 
     /**
+     * 退款时按售后单维度幂等退还抵扣积分（同一 refundKey 只退一次，累计不超过已消费积分）。
+     *
+     * @param refundRatio 退款金额 / 订单实付金额（0~1）
+     * @param refundKey   幂等键（通常为售后单 id）
+     */
+    int refundPointsForOrder(Long userId, Long orderId, BigDecimal refundRatio, String refundKey);
+
+    /**
      * 退款时收回订单赠送的奖励积分。
      * @return 收回的积分数（0 表示无可收回）
      */

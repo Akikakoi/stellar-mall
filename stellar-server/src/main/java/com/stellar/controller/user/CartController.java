@@ -9,6 +9,7 @@ import com.stellar.service.CartService;
 import com.stellar.vo.CartVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -38,14 +39,14 @@ public class CartController {
     @RateLimit(key = "cart-add", maxRequests = 30, windowSeconds = 60)
     @PostMapping
     @ApiOperation("添加购物车：同 SKU 合并数量")
-    public Result<String> add(@RequestBody CartAddDTO dto) {
+    public Result<String> add(@RequestBody @Valid CartAddDTO dto) {
         cartService.add(BaseContext.getCurrentId(), dto);
         return Result.success();
     }
 
     @PutMapping
     @ApiOperation("更新购物车单项：qty / checked，传哪个改哪个")
-    public Result<String> update(@RequestBody CartUpdateDTO dto) {
+    public Result<String> update(@RequestBody @Valid CartUpdateDTO dto) {
         cartService.update(BaseContext.getCurrentId(), dto);
         return Result.success();
     }

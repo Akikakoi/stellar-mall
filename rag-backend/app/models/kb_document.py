@@ -1,6 +1,7 @@
 """知识库文档模型（记录上传的文档元数据）。"""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, BigInteger, Text
+
+from sqlalchemy import BigInteger, Column, DateTime, Integer, String, Text
 
 from app.core.database import Base
 

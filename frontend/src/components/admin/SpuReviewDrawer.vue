@@ -218,7 +218,11 @@ function toggleExpand(e: MouseEvent, id: any) {
     const el = e.currentTarget as HTMLElement | null
     if (el) expandedHeight.value[id] = `${el.scrollHeight}px`
   }
-  willExpand ? next.add(id) : next.delete(id)
+  if (willExpand) {
+    next.add(id)
+  } else {
+    next.delete(id)
+  }
   expanded.value = next
 }
 

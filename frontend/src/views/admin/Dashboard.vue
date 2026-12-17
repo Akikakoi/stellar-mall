@@ -361,8 +361,8 @@ function renderCharts(orderTrend: any, salesTrend: any) {
 
 /** 响应窗口大小变化，调整图表尺寸 */
 function handleResize() {
-  orderChart && orderChart.resize()
-  salesChart && salesChart.resize()
+  if (orderChart) orderChart.resize()
+  if (salesChart) salesChart.resize()
 }
 
 onMounted(() => {
@@ -372,8 +372,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
-  orderChart && orderChart.dispose()
-  salesChart && salesChart.dispose()
+  if (orderChart) orderChart.dispose()
+  if (salesChart) salesChart.dispose()
 })
 
 const exporting = ref<any>(null)

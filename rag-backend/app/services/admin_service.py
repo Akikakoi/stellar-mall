@@ -1,13 +1,15 @@
 """管理员服务（最小实现）。"""
 from __future__ import annotations
+
 from datetime import datetime, timedelta
-from sqlalchemy import func, desc
+
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.utils import escape_sql_like
-from app.models import User, Conversation, Message, KbDocument, MessageRole
-from app.schemas import UserInfo, SystemSettingsReq
+from app.models import Conversation, KbDocument, Message, MessageRole, User
+from app.schemas import SystemSettingsReq, UserInfo
 
 
 class AdminService:

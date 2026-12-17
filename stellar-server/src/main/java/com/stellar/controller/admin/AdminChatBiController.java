@@ -1,8 +1,9 @@
 package com.stellar.controller.admin;
 
-import com.stellar.result.Result;
 import com.stellar.annotation.RateLimit;
 import com.stellar.annotation.RequireRole;
+import com.stellar.exception.BaseException;
+import com.stellar.result.Result;
 import com.stellar.service.ChatBiService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -43,9 +44,14 @@ public class AdminChatBiController {
         }
         try {
             return Result.success(chatBiService.query(question));
+        } catch (BaseException e) {
+            // 校验拒绝 / 执行失败等可面向用户的提示（不含 SQL 与驱动细节）
+            log.warn("[ChatBI] 查询未完成: question={}, msg={}", question, e.getMessage());
+            return Result.error(e.getMessage());
         } catch (Exception e) {
-            log.error("[ChatBI] 查询失败: question={}, err={}", question, e.getMessage());
-            return Result.error(e.getMessage() == null ? "查询失败，请稍后重试" : e.getMessage());
+            // 其余异常可能含内部细节，只记录日志，不回传原始消息
+            log.error("[ChatBI] 查询失败: question={}", question, e);
+            return Result.error("查询失败，请稍后重试");
         }
     }
 }

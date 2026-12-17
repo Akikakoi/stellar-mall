@@ -167,7 +167,7 @@ def _fetch_products(mall_token: Optional[str]) -> List[Dict[str, Any]]:
             })
         random.shuffle(products)
         return products[:_PRODUCT_SAMPLE_SIZE]
-    except Exception as e:  # noqa: 商品接口异常时不影响欢迎页
+    except Exception as e:  # 商品接口异常时不影响欢迎页
         logger.warning(f"[Suggest] 商品取样异常: {e}")
         return []
 
@@ -204,7 +204,7 @@ async def _build_llm_pool(products: List[Dict[str, Any]]) -> Optional[Dict[str, 
             logger.warning(f"[Suggest] LLM 产出有效问题不足（{len(items)} 条），使用模板兜底")
             return None
         return {"items": items[:_POOL_SIZE], "source": "llm", "generated_at": time.time()}
-    except Exception as e:  # noqa: 超时 / Key 缺失 / 解析失败都走兜底
+    except Exception as e:  # 超时 / Key 缺失 / 解析失败都走兜底
         logger.warning(f"[Suggest] LLM 生成失败，使用模板兜底: {e}")
         return None
 

@@ -26,10 +26,11 @@ stellar:
     username: stellar
     password: "123456"
 
-  # ---------- Redis（127.0.0.1:6379，db=11，避开 sky 的 db=10） ----------
+  # ---------- Redis（宿主机 127.0.0.1:6380，db=11，避开 sky 的 db=10） ----------
+  # docker-compose 映射 6380:6379；若直连容器内端口才用 6379。
   redis:
     host: 127.0.0.1
-    port: 6379
+    port: 6380
     database: 11
     # password: 你本地 Redis 密码（没密码就注释掉）
 
@@ -47,9 +48,9 @@ stellar:
   # ---------- JWT 强密钥（⚠️ 和 RAG 端 .env 里的 STELLAR_ADMIN_SECRET_KEY / STELLAR_USER_SECRET_KEY 保持完全一致！） ----------
   # 建议用下面命令生成一个随机 48 字节强字符串填到两边 .env：
   #   python -c "import secrets; print(secrets.token_urlsafe(48))"
-  # jwt:
-  #   admin-secret-key: <和 RAG 共用的 48 位强密钥>
-  #   user-secret-key:  <另一个和 RAG 共用的 48 位强密钥>
+  jwt:
+    admin-secret-key: <SET_VIA_ENV_STELLAR_ADMIN_SECRET_KEY>
+    user-secret-key: <SET_VIA_ENV_STELLAR_USER_SECRET_KEY>
 
   # ---------- 真实微信支付未接入（个人学习项目，支付为模拟流程；以下仅作占位，默认不启用） ----------
   # wechat:
@@ -63,4 +64,13 @@ stellar:
 
   # ---------- RAG 内部同步密钥（⚠️ 和 RAG 端 STELLAR_RAG_INTERNAL_SYNC_SECRET 完全一致） ----------
   rag:
-    internal-sync-secret: <替换成你的 RAG 内部同步密钥>
+    internal-sync-secret: <SET_VIA_ENV_STELLAR_RAG_INTERNAL_SYNC_SECRET>
+
+  # ---------- ChatBI 只读数据源（仅 SELECT 权限的独立账号，先执行 sql/stellar_chatbi_readonly.sql） ----------
+  # 建议 URL 不要带 allowMultiQueries=true；未配置时本地会回退主数据源并打印 WARN
+  chatbi:
+    readonly-url: jdbc:mysql://127.0.0.1:3306/stellar_mall?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true
+    readonly-username: stellar_chatbi
+    readonly-password: "123456"
+    readonly-driver-class-name: com.mysql.cj.jdbc.Driver
+    require-readonly: false

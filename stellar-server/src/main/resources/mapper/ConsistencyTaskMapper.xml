@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stellar.mapper.ConsistencyTaskMapper">
+
+    <resultMap id="ConsistencyTaskMap" type="com.stellar.entity.ConsistencyTask">
+        <id     property="id"            column="id"/>
+        <result property="taskType"      column="task_type"/>
+        <result property="bizKey"        column="biz_key"/>
+        <result property="bizId"         column="biz_id"/>
+        <result property="payloadJson"   column="payload_json"/>
+        <result property="status"        column="status"/>
+        <result property="retryCount"    column="retry_count"/>
+        <result property="maxAttempt"    column="max_attempt"/>
+        <result property="nextRetryTime" column="next_retry_time"/>
+        <result property="lastTryTime"   column="last_try_time"/>
+        <result property="lastErrorMsg"  column="last_error_msg"/>
+        <result property="createTime"    column="create_time"/>
+        <result property="updateTime"    column="update_time"/>
+    </resultMap>
+
+    <insert id="insert" parameterType="com.stellar.entity.ConsistencyTask"
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO stellar_consistency_task (
+            task_type, biz_key, biz_id, payload_json, status, retry_count, max_attempt,
+            next_retry_time, last_try_time, last_error_msg, create_time, update_time
+        ) VALUES (
+            #{taskType}, #{bizKey}, #{bizId}, #{payloadJson}, #{status}, #{retryCount}, #{maxAttempt},
+            #{nextRetryTime}, #{lastTryTime}, #{lastErrorMsg}, #{createTime}, #{updateTime}
+        )
+    </insert>
+
+    <select id="getById" resultMap="ConsistencyTaskMap">
+        SELECT * FROM stellar_consistency_task WHERE id = #{id} LIMIT 1
+    </select>
+
+    <select id="getByBizKey" resultMap="ConsistencyTaskMap">
+        SELECT * FROM stellar_consistency_task WHERE biz_key = #{bizKey} LIMIT 1
+    </select>
+
+    <select id="listDue" resultMap="ConsistencyTaskMap">
+        SELECT * FROM stellar_consistency_task
+        WHERE status = 0 AND next_retry_time &lt;= #{now}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE stellar_consistency_task
+        SET status = 1,
+            last_try_time = #{now},
+            update_time = #{now}
+        WHERE id = #{id} AND status = 0
+    </update>
+
+    <update id="resetStaleProcessing">
+        UPDATE stellar_consistency_task
+        SET status = 0,
+            next_retry_time = #{now},
+            last_error_msg = '处理租约超时，回收重试',
+            update_time = #{now}
+        WHERE status = 1 AND last_try_time &lt; #{staleBefore}
+    </update>
+
+    <update id="markSuccess">
+        UPDATE stellar_consistency_task
+        SET status = 2,
+            retry_count = #{retryCount},
+            last_try_time = #{now},
+            last_error_msg = '',
+            update_time = #{now}
+        WHERE id = #{id} AND status = 1
+    </update>
+
+    <update id="markFailed">
+        UPDATE stellar_consistency_task
+        SET status = #{status},
+            retry_count = #{retryCount},
+            next_retry_time = #{nextRetryTime},
+            last_try_time = #{now},
+            last_error_msg = #{lastErrorMsg},
+            update_time = #{now}
+        WHERE id = #{id} AND status = 1
+    </update>
+
+    <update id="resetForRetry">
+        UPDATE stellar_consistency_task
+        SET status = 0,
+            retry_count = 0,
+            next_retry_time = #{now},
+            last_try_time = NULL,
+            last_error_msg = '',
+            update_time = #{now}
+        WHERE id = #{id} AND status != 1
+    </update>
+
+    <select id="countByStatus" resultType="long">
+        SELECT COUNT(*) FROM stellar_consistency_task WHERE status = #{status}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(*) FROM stellar_consistency_task
+    </select>
+
+    <sql id="filterWhere">
+        <where>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+            <if test="taskType != null and taskType != ''">
+                AND task_type = #{taskType}
+            </if>
+            <if test="bizId != null and bizId != ''">
+                AND biz_id = #{bizId}
+            </if>
+        </where>
+    </sql>
+
+    <select id="countFiltered" resultType="long">
+        SELECT COUNT(*) FROM stellar_consistency_task
+        <include refid="filterWhere"/>
+    </select>
+
+    <select id="pageFiltered" resultMap="ConsistencyTaskMap">
+        SELECT * FROM stellar_consistency_task
+        <include refid="filterWhere"/>
+        ORDER BY id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

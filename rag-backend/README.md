@@ -8,10 +8,10 @@
 | --------- | ------------------------------------------------------------------- |
 | 框架        | FastAPI 0.115 + Uvicorn                                             |
 | AI 框架     | LangChain 1.3.13 + LangGraph 1.2.9（Agent 状态机 + ReAct 子图）             |
-| 检索引擎      | Elasticsearch 8.19（向量 + 倒排索引，RRF 融合）                                |
+| 检索引擎      | Elasticsearch 8.13.4（服务端镜像）+ 8.19.3（Python 客户端），向量 + 倒排索引，RRF 融合 |
 | 混合检索      | ES 向量检索 + BM25 关键词 + RRF(k=60) 融合 + BGE Reranker 精排                 |
 | Embedding | DashScope `text-embedding-v2`（1536 维）；本地 BGE 降级不可用                    |
-| LLM       | 默认通义千问 `qwen-plus`（可配 DeepSeek 等 OpenAI-compatible 端点）            |
+| LLM       | DeepSeek `deepseek-chat`（当前 `.env`）/ 通义千问 `qwen-plus`（配置默认值），兼容任意 OpenAI-compatible 端点 |
 | 缓存        | 三层 LLM 缓存：L1 Redis 精确 → L2 ES 语义 → L3 模型调用；另有 FAQ 进程内旁路缓存      |
 | 数据库       | SQLAlchemy + PyMySQL（RAG 自有表在商城 MySQL，`stellar_rag_` 前缀）              |
 | 交互协议      | REST API + SSE 流式 + MCP Server（stdio，只读工具）                          |
@@ -47,7 +47,7 @@
 
 * 商品搜索时智能补充知识库规格参数（充电功率、电池、屏幕等），供跨商品比较
 
-* 防幻觉强约束：答案数字/商品名严格对齐工具返回值，缺失数据如实告知
+* 防幻觉约束（提示词级）：答案数字/商品名以工具返回为唯一来源，缺失数据如实告知；没有事后数字比对或 NLI 校验
 
 ### 三层 LLM 缓存
 
@@ -104,7 +104,7 @@ rag-backend/
 │   └── llm-cache-design.md   # 缓存设计（历史设计文档，已落地，部分细节见 README）
 ├── scripts/
 │   └── agent_metrics.py      # 导出 Agent 意图/执行/缓存命中指标
-├── tests/                 # pytest 测试（54 passed）
+├── tests/                 # pytest 测试（59 个测试函数）
 ├── requirements.txt
 ├── .env.example
 └── README.md
@@ -114,11 +114,11 @@ rag-backend/
 
 ### 前置依赖
 
-* Python 3.14+（依赖已全量锁定到 `==` 版本，见 requirements.txt）
+* Python 3.12+（本机开发用 3.14，CI 用 3.12；依赖已全量锁定到 `==` 版本，见 requirements.txt）
 
 * Redis（LLM 缓存 L1 + Agent 幂等/指标，可选，缺失时降级为仅 L2 + 进程内幂等）
 
-* Elasticsearch 8.19（检索与 L2 语义缓存；ES 离线时检索侧有 MySQL fallback）
+* Elasticsearch 8.13.4（检索与 L2 语义缓存；ES 离线时**没有** MySQL 降级，`kb_search` 直接返回 `success=False`，全量文档的进程缓存首次加载仍依赖 ES）
 
 ### 1. 安装依赖
 
@@ -141,7 +141,11 @@ STELLAR_ADMIN_SECRET_KEY=...           # 对应 Mall stellar.jwt.admin-secret-ke
 STELLAR_USER_SECRET_KEY=...            # 对应 Mall stellar.jwt.user-secret-key
 STELLAR_RAG_INTERNAL_SYNC_SECRET=...   # 对应 Mall stellar.rag.internal-sync-secret
 MALL_API_BASE_URL=http://127.0.0.1:8082
+CORS_ALLOW_ORIGINS=*                    # 开发默认 *；生产 APP_ENV=production 时必须显式域名白名单
 ```
+
+> 生产环境（`APP_ENV=production`）下，4 个密钥（`SECRET_KEY` 与 3 个共享密钥）任意一个为弱值或
+> `CORS_ALLOW_ORIGINS` 为 `*`/空都会在启动时直接失败；所有 JWT（含 Mall 签发）必须携带 `exp`。
 
 ### 3. 启动服务
 
@@ -180,4 +184,11 @@ python -m pytest tests -v
 ```bash
 python scripts/agent_metrics.py --days 7
 ```
+
+## 评测
+
+历史实验的结论、口径与边界见 [`消融实验报告`](scripts/ablation/消融实验报告.md) 与 [`健全性实验报告`](scripts/health/健全性实验报告.md)，原始明细为同目录下的 `results_*.json`。
+
+主要结果：检索 nDCG@5 0.567（BM25）、0.522（RRF）、0.679（RRF+BGE；精排相对 RRF 提升 0.156，配对区间 +0.058~+0.259）；意图分类 98.8%（160 条）；
+L1 缓存 12/12 命中、端到端 8.7s→3.4s；L2 答案缓存 0/12 命中（负结果，受证据指纹与 0.90 阈值双重约束）。
 

@@ -10,6 +10,10 @@ import com.stellar.service.OrderService;
 import com.stellar.vo.MallOrderVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -39,7 +43,7 @@ public class OrderController {
     @RateLimit(key = "order-submit", maxRequests = 10, windowSeconds = 60)
     @PostMapping("/submit")
     @ApiOperation("提交订单：读购物车 checked 项或前端直传商品，乐观锁扣库存，写主单+明细，清已下单购物车")
-    public Result<Map<String, Object>> submit(@RequestBody(required = false) OrderSubmitDTO dto) {
+    public Result<Map<String, Object>> submit(@RequestBody(required = false) @Valid OrderSubmitDTO dto) {
         Long userId = BaseContext.getCurrentId();
         log.info("[OrderController] submit order, userId={}, dto={}, items={}", 
                 userId, dto, dto != null ? dto.getItems() : null);
@@ -67,13 +71,17 @@ public class OrderController {
     @PostMapping("/{id}/pay")
     @ApiOperation("模拟支付：状态 PENDING → PAID。payMethod: 1模拟微信 2模拟支付宝 3模拟银行卡 4站内钱包")
     public Result<String> pay(@PathVariable Long id,
-                              @RequestBody(required = false) java.util.Map<String, Object> body) {
-        Integer payMethod = null;
-        if (body != null && body.get("payMethod") != null) {
-            payMethod = Integer.valueOf(body.get("payMethod").toString());
-        }
+                              @RequestBody(required = false) @Valid PayRequest body) {
+        Integer payMethod = body != null ? body.getPayMethod() : null;
         orderService.pay(id, BaseContext.getCurrentId(), payMethod);
         return Result.success();
+    }
+
+    @Data
+    public static class PayRequest {
+        @Min(value = 1, message = "支付方式不正确")
+        @Max(value = 4, message = "支付方式不正确")
+        private Integer payMethod;
     }
 
     @Idempotent(keyPrefix = "order-cancel", windowSeconds = 300)

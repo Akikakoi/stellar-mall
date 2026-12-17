@@ -18,6 +18,10 @@ import com.stellar.service.TokenBlacklistService;
 import com.stellar.vo.EmployeeLoginVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -48,7 +52,7 @@ public class EmployeeController {
     @RateLimit(key = "admin-login", maxRequests = 10, windowSeconds = 60)
     @PostMapping("/login")
     @ApiOperation("员工登录（返回 JWT，前端用 token=xxx / Authorization=Bearer xxx 两种 header 都可以）")
-    public Result<EmployeeLoginVO> login(@RequestBody EmployeeLoginDTO dto) {
+    public Result<EmployeeLoginVO> login(@RequestBody @Valid EmployeeLoginDTO dto) {
         log.info("[EmployeeController] login request, username={}", dto.getUsername());
         if (dto.getUsername() == null || dto.getPassword() == null) {
             throw new BaseException(MessageConstant.LOGIN_FAILED);
@@ -77,7 +81,7 @@ public class EmployeeController {
 
     @PostMapping("/refresh")
     @ApiOperation("用 refresh token 换新的 access + refresh token")
-    public Result<EmployeeLoginVO> refresh(@RequestBody RefreshRequest req) {
+    public Result<EmployeeLoginVO> refresh(@RequestBody @Valid RefreshRequest req) {
         EmployeeLoginVO vo = employeeService.refresh(req.getRefreshToken());
         return Result.success(vo);
     }
@@ -85,21 +89,27 @@ public class EmployeeController {
     @RequireRole({1})
     @PostMapping("/unlock")
     @ApiOperation("手动解锁被临时锁定的账号（E2 登录失败次数过多）")
-    public Result<Void> unlock(@RequestBody UnlockRequest req) {
+    public Result<Void> unlock(@RequestBody @Valid UnlockRequest req) {
         loginAttemptService.unlock(req.getType(), req.getAccount());
         return Result.success();
     }
 
     @lombok.Data
     public static class RefreshRequest {
+        @NotBlank(message = "refreshToken不能为空")
+        @Size(max = 2048, message = "refreshToken长度不能超过2048个字符")
         private String refreshToken;
     }
 
     @lombok.Data
     public static class UnlockRequest {
         /** 账号类型：employee / mall_user */
+        @NotBlank(message = "账号类型不能为空")
+        @Pattern(regexp = "^(employee|mall_user)$", message = "账号类型仅支持 employee / mall_user")
         private String type;
         /** 账号标识：username / email */
+        @NotBlank(message = "账号不能为空")
+        @Size(max = 100, message = "账号长度不能超过100个字符")
         private String account;
     }
 
@@ -133,7 +143,7 @@ public class EmployeeController {
     @Idempotent(keyPrefix = "admin-employee-create", windowSeconds = 300)
     @PostMapping
     @ApiOperation("新增员工")
-    public Result<Void> create(@RequestBody EmployeeCreateDTO dto) {
+    public Result<Void> create(@RequestBody @Valid EmployeeCreateDTO dto) {
         log.info("[EmployeeController] create, username={}, operator EMP_ID={}",
                 dto.getUsername(), BaseContext.getCurrentId());
         employeeService.create(dto);
@@ -143,7 +153,7 @@ public class EmployeeController {
     @RequireRole({1})
     @PutMapping
     @ApiOperation("修改员工（含密码修改：password 传明文即可，Service 内部会 BCrypt 哈希）")
-    public Result<Void> update(@RequestBody EmployeeUpdateDTO dto) {
+    public Result<Void> update(@RequestBody @Valid EmployeeUpdateDTO dto) {
         employeeService.update(dto);
         return Result.success();
     }

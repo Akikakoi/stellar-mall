@@ -77,6 +77,7 @@ class SpuRagSyncOutboxTest {
                                               String contentMd, String opType, int status, String tags) {
             return 0L;
         }
+        @Override public int cleanupSynced(int retentionDays) { return 0; }
     }
 
     private RecordingRagSyncService ragSyncSpy;

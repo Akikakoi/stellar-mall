@@ -1,9 +1,29 @@
 package com.stellar.service.impl;
 
+import com.alibaba.druid.DbType;
+import com.alibaba.druid.pool.DruidDataSource;
+import com.alibaba.druid.sql.ast.SQLStatement;
+import com.alibaba.druid.sql.ast.expr.SQLAllColumnExpr;
+import com.alibaba.druid.sql.ast.expr.SQLIdentifierExpr;
+import com.alibaba.druid.sql.ast.expr.SQLMethodInvokeExpr;
+import com.alibaba.druid.sql.ast.expr.SQLPropertyExpr;
+import com.alibaba.druid.sql.ast.statement.SQLExprTableSource;
+import com.alibaba.druid.sql.ast.statement.SQLSelect;
+import com.alibaba.druid.sql.ast.statement.SQLSelectItem;
+import com.alibaba.druid.sql.ast.statement.SQLSelectQuery;
+import com.alibaba.druid.sql.ast.statement.SQLSelectQueryBlock;
+import com.alibaba.druid.sql.ast.statement.SQLSelectStatement;
+import com.alibaba.druid.sql.dialect.mysql.ast.statement.MySqlSelectQueryBlock;
+import com.alibaba.druid.sql.parser.SQLParserUtils;
+import com.alibaba.druid.sql.parser.SQLStatementParser;
+import com.alibaba.druid.sql.visitor.SQLASTVisitorAdapter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stellar.exception.BaseException;
 import com.stellar.json.JacksonObjectMapper;
+import com.stellar.properties.ChatBiProperties;
 import com.stellar.ragsync.client.RagSyncClient;
 import com.stellar.service.ChatBiService;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,20 +38,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * AI 智能查数（ChatBI）服务实现。
  * <p>链路：问题 + 表结构 → RAG 端 LLM 生成 SELECT SQL + 图表配置 →
- * 本地做严格白名单校验（只读）→ JdbcTemplate 执行（限行数/限超时）→
+ * 本地基于 Druid AST 做严格白名单校验 → 独立只读数据源执行（限行数/限超时）→
  * 结果回传 RAG 端 LLM 生成自然语言回答。
  * <p>安全设计（纵深防御，LLM 输出一律当作不可信输入）：
  * <ul>
- *   <li>必须单条 SELECT（拒绝分号 / 多语句 / 非 SELECT 开头）</li>
- *   <li>关键字黑名单（DML/DDL/危险函数/系统库，按词边界匹配）</li>
- *   <li>表名白名单：FROM/JOIN 引用的所有表（含子查询内）必须在允许列表</li>
- *   <li>执行层再兜底：专用 JdbcTemplate 限制 maxRows=100、queryTimeout=10s</li>
+ *   <li>SQL 解析成 AST 后校验：必须单条 SELECT，拒绝分号、多语句、CTE、INTO、加锁读</li>
+ *   <li>表名白名单：所有 FROM/JOIN 表（含子查询/UNION 分支）必须在允许列表，拒绝库名限定与反引号绕过</li>
+ *   <li>列安全：禁止 {@code SELECT *} / {@code t.*} 通配，任意位置引用敏感列（手机号、邮箱、密码、地址等）直接拒绝</li>
+ *   <li>函数黑名单：拒绝 SLEEP / BENCHMARK / LOAD_FILE / GET_LOCK 等耗时段/有副作用函数</li>
+ *   <li>数据库层兜底：优先使用专用只读账号（仅 8 张白名单表 SELECT 权限），执行器再限制 maxRows=100、queryTimeout=10s</li>
  * </ul>
  */
 @Slf4j
@@ -47,40 +66,18 @@ public class ChatBiServiceImpl implements ChatBiService {
             "stellar_category", "stellar_mall_user", "stellar_after_sale", "stellar_coupon"
     ));
 
-    /** DML/DDL/危险函数黑名单（词边界匹配，大小写不敏感） */
-    private static final Pattern FORBIDDEN_KEYWORDS = Pattern.compile(
-            "\\b(insert|update|delete|drop|alter|truncate|create|rename|grant|revoke|call|lock|unlock"
-                    + "|shutdown|kill|set|use|into|outfile|infile|load_file|sleep|benchmark"
-                    + "|information_schema|performance_schema|mysql|sys)\\b",
-            Pattern.CASE_INSENSITIVE);
-
-    /** 提取 FROM / JOIN 后的表名（含子查询内的 FROM） */
-    private static final Pattern TABLE_REF = Pattern.compile(
-            "\\b(from|join)\\s+([a-zA-Z_][a-zA-Z0-9_]*)", Pattern.CASE_INSENSITIVE);
-
-    /** 提取 SELECT 子句中的标识符（列名/函数名/表别名），用于列名黑名单校验 */
-    private static final Pattern SELECT_IDENTIFIER = Pattern.compile(
-            "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b", Pattern.CASE_INSENSITIVE);
-
-    /** SQL 关键字 / 聚合函数 / 常用函数名（出现时跳过，不作为列名判定） */
-    private static final Set<String> SQL_KEYWORDS = new HashSet<>(Arrays.asList(
-            "select", "from", "where", "group", "order", "by", "limit", "as", "and", "or", "not",
-            "null", "is", "in", "like", "between", "distinct", "on", "join", "left", "right", "inner",
-            "outer", "count", "sum", "avg", "min", "max", "date", "year", "month", "day", "if",
-            "case", "when", "then", "else", "end", "coalesce", "round", "cast", "concat", "left_str",
-            "right_str",             "substring", "substr", "now", "current_date", "current_timestamp", "datediff",
-            "timestampdiff", "abs", "floor", "ceil", "length", "char_length", "replace", "trim",
-            "upper", "lower", "desc", "asc", "having", "true", "false"
-    ));
-
-    /** 敏感列黑名单：LLM 生成的 SQL 不得 SELECT 这些列（手机号/密码哈希/身份证等） */
+    /** 敏感列黑名单：SQL 任意位置（SELECT/WHERE/GROUP BY 等）都不得引用 */
     private static final Set<String> SENSITIVE_COLUMNS = new HashSet<>(Arrays.asList(
             "phone", "password", "password_hash", "id_number", "email", "avatar",
-            "access_token", "refresh_token", "token", "secret", "id_card", "address_detail"
+            "access_token", "refresh_token", "token", "secret", "id_card", "address_detail",
+            "address", "consignee"
     ));
 
-    private static final Pattern SELECT_HEAD = Pattern.compile("^\\s*select\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern HAS_LIMIT = Pattern.compile("\\blimit\\s+\\d+", Pattern.CASE_INSENSITIVE);
+    /** 禁止调用的函数（耗时/读文件/锁操作） */
+    private static final Set<String> FORBIDDEN_FUNCTIONS = new HashSet<>(Arrays.asList(
+            "sleep", "benchmark", "load_file", "get_lock", "release_lock", "release_all_locks",
+            "is_free_lock", "is_used_lock", "master_pos_wait", "wait_for_executed_gtid_set", "source_pos_wait"
+    ));
 
     /** 单次查询最大返回行数（也是发送给 LLM 做总结的最大行数） */
     private static final int MAX_ROWS = 100;
@@ -118,14 +115,18 @@ public class ChatBiServiceImpl implements ChatBiService {
 
     private final RagSyncClient ragSyncClient;
     private final DataSource dataSource;
+    private final ChatBiProperties chatBiProperties;
 
     /** 只读受限执行器：限行数 + 限超时，与业务 JdbcTemplate 隔离 */
     private volatile JdbcTemplate chatBiJdbc;
 
+    /** 本服务自建的只读连接池（仅当配置了 stellar.chatbi 只读数据源时创建），销毁时关闭 */
+    private volatile DruidDataSource ownedReadonlyDataSource;
+
     @Override
     public Map<String, Object> query(String question) {
         if (question == null || question.trim().isEmpty()) {
-            throw new RuntimeException("问题不能为空");
+            throw new BaseException("问题不能为空");
         }
         question = question.trim();
 
@@ -134,16 +135,19 @@ public class ChatBiServiceImpl implements ChatBiService {
         payload.put("question", question);
         payload.put("schema_ddl", SCHEMA_DDL);
         Map<String, Object> plan = ragSyncClient.chatBiGenerateSql(payload);
+        if (plan == null) {
+            throw new BaseException("AI 服务返回为空，请稍后重试");
+        }
 
         String sql = validateAndSanitize(String.valueOf(plan.get("sql")));
 
-        // 2. 执行（限行数/超时）
+        // 2. 执行（限行数/超时）；驱动/数据库错误细节只进日志，不回传前端
         List<Map<String, Object>> rows;
         try {
             rows = chatBiJdbcTemplate().queryForList(sql);
         } catch (Exception e) {
-            log.warn("[ChatBI] SQL 执行失败: sql={}, err={}", sql, e.getMessage());
-            throw new RuntimeException("查询执行失败，请换个问法再试（" + e.getMessage() + "）");
+            log.error("[ChatBI] SQL 执行失败: sql={}", sql, e);
+            throw new BaseException("查询执行失败，请换个问法再试");
         }
 
         // 3. LLM 总结回答（结果截断，避免 prompt 过长）
@@ -179,52 +183,148 @@ public class ChatBiServiceImpl implements ChatBiService {
     }
 
     /**
-     * SQL 安全校验与规整。LLM 输出不可信，必须过以下关卡：
-     * 单条 SELECT / 无分号 / 无黑名单关键字 / 表名全部在白名单 / 自动补 LIMIT。
+     * SQL 安全校验与规整（Druid AST 解析，LLM 输出不可信）。
+     * 仅放行单条 SELECT：无分号/多语句、无 CTE、无 INTO、无加锁读、
+     * 所有 FROM/JOIN 表在白名单、无通配列、无敏感列、无危险函数；无顶层 LIMIT 时自动补 LIMIT 100。
      */
     String validateAndSanitize(String rawSql) {
         if (rawSql == null || rawSql.trim().isEmpty()) {
-            throw new RuntimeException("未生成有效 SQL");
+            throw new BaseException("未生成有效 SQL");
         }
         String sql = rawSql.trim();
         // 去掉结尾分号；只要还含分号（多语句）一律拒绝
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
         }
+        if (sql.isEmpty()) {
+            throw new BaseException("未生成有效 SQL");
+        }
         if (sql.contains(";")) {
-            throw new RuntimeException("AI 生成的 SQL 包含多条语句，已拒绝执行");
+            throw reject(sql, "AI 生成的 SQL 包含多条语句，已拒绝执行");
         }
-        if (!SELECT_HEAD.matcher(sql).find()) {
-            throw new RuntimeException("AI 生成的 SQL 不是 SELECT 查询，已拒绝执行");
+        // MySQL 可执行注释 /*! ... */ 会被服务端当 SQL 执行，解析器却视为注释，必须显式拒绝
+        if (sql.contains("/*!")) {
+            throw reject(sql, "AI 生成的 SQL 包含可执行注释，已拒绝执行");
         }
-        Matcher forbidden = FORBIDDEN_KEYWORDS.matcher(sql);
-        if (forbidden.find()) {
-            throw new RuntimeException("AI 生成的 SQL 包含禁止的关键字「" + forbidden.group() + "」，已拒绝执行");
+
+        List<SQLStatement> statements;
+        try {
+            SQLStatementParser parser = SQLParserUtils.createSQLStatementParser(sql, DbType.mysql);
+            statements = parser.parseStatementList();
+        } catch (Exception e) {
+            throw reject(sql, "AI 生成的 SQL 无法解析，已拒绝执行");
         }
-        Matcher tableRef = TABLE_REF.matcher(sql);
-        while (tableRef.find()) {
-            String table = tableRef.group(2).toLowerCase(Locale.ROOT);
-            if (!ALLOWED_TABLES.contains(table)) {
-                throw new RuntimeException("AI 生成的 SQL 引用了未授权的表「" + table + "」，已拒绝执行");
-            }
+        if (statements == null || statements.size() != 1
+                || !(statements.get(0) instanceof SQLSelectStatement selectStatement)) {
+            throw reject(sql, "AI 生成的 SQL 不是单条 SELECT 查询，已拒绝执行");
         }
-        // 列名黑名单：SELECT 子句中不得出现手机号/密码哈希/身份证等敏感列
-        String selectClause = extractSelectClause(sql);
-        if (selectClause != null) {
-            Matcher colMatcher = SELECT_IDENTIFIER.matcher(selectClause);
-            while (colMatcher.find()) {
-                String token = colMatcher.group(1).toLowerCase(Locale.ROOT);
-                if (SQL_KEYWORDS.contains(token)) continue;
-                if (SENSITIVE_COLUMNS.contains(token)) {
-                    throw new RuntimeException("AI 生成的 SQL 查询了敏感字段「" + token + "」，已拒绝执行");
-                }
-            }
+        SQLSelect select = selectStatement.getSelect();
+        if (select == null || select.getQuery() == null) {
+            throw reject(sql, "AI 生成的 SQL 不是单条 SELECT 查询，已拒绝执行");
         }
-        // 自动补 LIMIT（maxRows 兜底限制行数，这里保证返回语义可控）
-        if (!HAS_LIMIT.matcher(sql).find()) {
+        if (select.getWithSubQuery() != null) {
+            throw reject(sql, "AI 生成的 SQL 不支持 WITH/CTE，已拒绝执行");
+        }
+
+        validateSelectTree(sql, selectStatement);
+
+        SQLSelectQuery topQuery = select.getQuery();
+        boolean hasTopLevelLimit = topQuery instanceof SQLSelectQueryBlock topBlock && topBlock.getLimit() != null;
+        if (!hasTopLevelLimit) {
             sql = sql + " LIMIT " + MAX_ROWS;
         }
         return sql;
+    }
+
+    private void validateSelectTree(String sql, SQLSelectStatement statement) {
+        statement.accept(new SQLASTVisitorAdapter() {
+            @Override
+            public boolean visit(SQLExprTableSource x) {
+                if (!(x.getExpr() instanceof SQLIdentifierExpr identifier)) {
+                    throw reject(sql, "AI 生成的 SQL 引用了未授权的表（不支持库名限定或复杂表表达式），已拒绝执行");
+                }
+                String table = normalizeIdentifier(identifier.getName());
+                if (!ALLOWED_TABLES.contains(table)) {
+                    throw reject(sql, "AI 生成的 SQL 引用了未授权的表「" + table + "」，已拒绝执行");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean visit(SQLSelectItem x) {
+                if (x.getExpr() instanceof SQLAllColumnExpr) {
+                    throw reject(sql, "AI 生成的 SQL 不允许使用 SELECT *，请显式列出统计字段");
+                }
+                if (x.getExpr() instanceof SQLPropertyExpr property && "*".equals(property.getName())) {
+                    throw reject(sql, "AI 生成的 SQL 不允许使用通配列（如 t.*），请显式列出统计字段");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean visit(SQLIdentifierExpr x) {
+                checkSensitiveColumn(sql, x.getName());
+                return true;
+            }
+
+            @Override
+            public boolean visit(SQLPropertyExpr x) {
+                checkSensitiveColumn(sql, x.getName());
+                return true;
+            }
+
+            @Override
+            public boolean visit(SQLMethodInvokeExpr x) {
+                String name = normalizeIdentifier(x.getMethodName());
+                if (FORBIDDEN_FUNCTIONS.contains(name)) {
+                    throw reject(sql, "AI 生成的 SQL 使用了禁止的函数「" + name + "」，已拒绝执行");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean visit(SQLSelectQueryBlock x) {
+                if (x.getInto() != null) {
+                    throw reject(sql, "AI 生成的 SQL 包含 INTO 子句，已拒绝执行");
+                }
+                if (x.isForUpdate() || x.isForShare()) {
+                    throw reject(sql, "AI 生成的 SQL 包含加锁读，已拒绝执行");
+                }
+                if (x instanceof MySqlSelectQueryBlock mysqlBlock) {
+                    if (mysqlBlock.isLockInShareMode()) {
+                        throw reject(sql, "AI 生成的 SQL 包含加锁读，已拒绝执行");
+                    }
+                    if (mysqlBlock.getProcedureName() != null) {
+                        throw reject(sql, "AI 生成的 SQL 包含 PROCEDURE 子句，已拒绝执行");
+                    }
+                }
+                return true;
+            }
+        });
+    }
+
+    private static void checkSensitiveColumn(String sql, String rawName) {
+        String name = normalizeIdentifier(rawName);
+        if (SENSITIVE_COLUMNS.contains(name)) {
+            throw reject(sql, "AI 生成的 SQL 查询了敏感字段「" + name + "」，已拒绝执行");
+        }
+    }
+
+    /** 去掉反引号并转小写，防止 `table` / `column` 形式绕过白名单与黑名单 */
+    private static String normalizeIdentifier(String name) {
+        if (name == null) {
+            return "";
+        }
+        String normalized = name.trim();
+        if (normalized.length() >= 2 && normalized.startsWith("`") && normalized.endsWith("`")) {
+            normalized = normalized.substring(1, normalized.length() - 1).replace("``", "`");
+        }
+        return normalized.toLowerCase(Locale.ROOT);
+    }
+
+    private static BaseException reject(String sql, String reason) {
+        log.warn("[ChatBI] SQL 校验未通过: reason={}, sql={}", reason, sql);
+        return new BaseException(reason);
     }
 
     private JdbcTemplate chatBiJdbcTemplate() {
@@ -233,7 +333,7 @@ public class ChatBiServiceImpl implements ChatBiService {
             synchronized (this) {
                 t = chatBiJdbc;
                 if (t == null) {
-                    t = new JdbcTemplate(dataSource);
+                    t = new JdbcTemplate(resolveExecutionDataSource());
                     t.setMaxRows(MAX_ROWS);
                     t.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
                     chatBiJdbc = t;
@@ -243,20 +343,52 @@ public class ChatBiServiceImpl implements ChatBiService {
         return t;
     }
 
+    /**
+     * 执行数据源选择：配置了只读账号则惰性创建独立 Druid 连接池；
+     * 未配置时仅告警并回退主数据源（生产环境由 require-readonly 在启动阶段拦截）。
+     */
+    private DataSource resolveExecutionDataSource() {
+        if (!chatBiProperties.isReadonlyConfigured()) {
+            log.warn("[ChatBI] 未配置只读数据源（stellar.chatbi.readonly-url / readonly-username），"
+                    + "回退主数据源执行；生产环境必须配置专用只读账号");
+            return dataSource;
+        }
+        DruidDataSource readonly = new DruidDataSource();
+        readonly.setName("chatbi-readonly");
+        readonly.setDriverClassName(chatBiProperties.getReadonlyDriverClassName());
+        readonly.setUrl(chatBiProperties.getReadonlyUrl());
+        readonly.setUsername(chatBiProperties.getReadonlyUsername());
+        readonly.setPassword(chatBiProperties.getReadonlyPassword());
+        readonly.setInitialSize(0);
+        readonly.setMinIdle(0);
+        readonly.setMaxActive(5);
+        readonly.setMaxWait(3000);
+        readonly.setValidationQuery("SELECT 1");
+        readonly.setTestWhileIdle(true);
+        readonly.setTestOnBorrow(false);
+        readonly.setTestOnReturn(false);
+        ownedReadonlyDataSource = readonly;
+        log.info("[ChatBI] 已启用专用只读数据源执行查询, user={}", chatBiProperties.getReadonlyUsername());
+        return readonly;
+    }
+
+    @PreDestroy
+    void closeReadonlyDataSource() {
+        DruidDataSource readonly = ownedReadonlyDataSource;
+        if (readonly != null) {
+            try {
+                readonly.close();
+            } catch (Exception e) {
+                log.warn("[ChatBI] 关闭只读数据源异常: {}", e.getMessage());
+            }
+        }
+    }
+
     private static String toJson(Object obj) {
         try {
             return MAPPER.writeValueAsString(obj);
         } catch (Exception e) {
             throw new RuntimeException("查询结果序列化失败", e);
         }
-    }
-
-    /** 提取 SELECT 与 FROM 之间的列表达式子串（不含表别名点前缀），无 FROM 时返回 null。 */
-    private static String extractSelectClause(String sql) {
-        int fromIdx = sql.toLowerCase(Locale.ROOT).indexOf(" from ");
-        if (fromIdx < 0) return null;
-        int selEnd = sql.toLowerCase(Locale.ROOT).indexOf("select") + 6;
-        if (selEnd >= fromIdx) return null;
-        return sql.substring(selEnd, fromIdx);
     }
 }

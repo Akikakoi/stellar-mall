@@ -16,6 +16,7 @@ for _key in (
     "STELLAR_RAG_INTERNAL_SYNC_SECRET",
 ):
     os.environ.setdefault(_key, "test-placeholder-key-0123456789abcdef")
+os.environ.setdefault("DATABASE_URL", "mysql+pymysql://test:test@127.0.0.1:3306/stellar_mall?charset=utf8mb4")
 
 from app.agent import graph as graph_module  # noqa: E402
 from app.services import agent_service as service_module  # noqa: E402

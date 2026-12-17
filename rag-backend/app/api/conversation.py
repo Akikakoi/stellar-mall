@@ -22,8 +22,8 @@ async def create_conversation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from app.services.conversation_service import ConversationService
     from app.schemas import ConversationCreateReq
+    from app.services.conversation_service import ConversationService
     req = ConversationCreateReq(**(body or {}))
     conv = ConversationService(db, current_user).create(req)
     return ok(conv)
@@ -40,8 +40,8 @@ async def rename_conversation(
     conv_id: int, body: dict,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    from app.services.conversation_service import ConversationService
     from app.schemas import ConversationRenameReq
+    from app.services.conversation_service import ConversationService
     req = ConversationRenameReq(**(body or {}))
     return ok(ConversationService(db, current_user).rename(conv_id, req.title))
 

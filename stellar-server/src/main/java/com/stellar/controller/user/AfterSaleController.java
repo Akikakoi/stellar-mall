@@ -11,6 +11,7 @@ import com.stellar.service.AfterSaleService;
 import com.stellar.vo.AfterSaleVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,7 +29,7 @@ public class AfterSaleController {
     @Idempotent(keyPrefix = "aftersale-submit", windowSeconds = 300)
     @PostMapping
     @ApiOperation("提交售后申请")
-    public Result<AfterSale> submit(@RequestBody AfterSaleSubmitDTO dto) {
+    public Result<AfterSale> submit(@RequestBody @Valid AfterSaleSubmitDTO dto) {
         Long userId = BaseContext.getCurrentId();
         return Result.success(afterSaleService.submit(userId, dto));
     }
@@ -43,7 +44,7 @@ public class AfterSaleController {
 
     @PutMapping("/return-tracking")
     @ApiOperation("提交退货物流单号")
-    public Result<Void> submitReturnTracking(@RequestBody AfterSaleReturnDTO dto) {
+    public Result<Void> submitReturnTracking(@RequestBody @Valid AfterSaleReturnDTO dto) {
         Long userId = BaseContext.getCurrentId();
         afterSaleService.submitReturnTracking(userId, dto);
         return Result.success();

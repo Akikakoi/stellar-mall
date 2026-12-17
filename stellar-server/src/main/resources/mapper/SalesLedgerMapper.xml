@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stellar.mapper.SalesLedgerMapper">
+
+    <resultMap id="SalesLedgerMap" type="com.stellar.entity.SalesLedger">
+        <id     property="id"         column="id"/>
+        <result property="bizKey"     column="biz_key"/>
+        <result property="opType"     column="op_type"/>
+        <result property="orderId"    column="order_id"/>
+        <result property="spuId"      column="spu_id"/>
+        <result property="qty"        column="qty"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <select id="getByBizKey" resultMap="SalesLedgerMap">
+        SELECT * FROM stellar_sales_ledger WHERE biz_key = #{bizKey} LIMIT 1
+    </select>
+
+    <insert id="insert" parameterType="com.stellar.entity.SalesLedger"
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO stellar_sales_ledger (biz_key, op_type, order_id, spu_id, qty, create_time)
+        VALUES (#{bizKey}, #{opType}, #{orderId}, #{spuId}, #{qty}, #{createTime})
+    </insert>
+
+</mapper>

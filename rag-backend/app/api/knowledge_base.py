@@ -1,7 +1,9 @@
 """知识库管理路由（仅管理员）。"""
 from __future__ import annotations
+
 from pathlib import Path
 from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -69,8 +71,8 @@ async def upload_and_index(
       - data.indexed=false  表示向量化失败，data.error_msg 包含具体原因，
                             前端可据此展示警告并提供「重新索引」操作
     """
-    from app.services.kb_service import KbService
     from app.core.logger import logger
+    from app.services.kb_service import KbService
     form = await request.form()
     file = form.get("file")
     tags = form.get("tags") or ""
@@ -128,8 +130,8 @@ async def update_doc(
     doc_id: int, body: dict,
     current_user: User = Depends(require_admin), db: Session = Depends(get_db),
 ):
-    from app.services.kb_service import KbService
     from app.schemas import KbDocUpdateReq
+    from app.services.kb_service import KbService
     req = KbDocUpdateReq(**(body or {}))
     return ok(KbService(db).update_doc(doc_id, req))
 
@@ -159,8 +161,8 @@ async def preview_document(
     db: Session = Depends(get_db),
 ):
     """form: file, chunk_size(可选), chunk_overlap(可选), limit(可选)"""
-    from app.services.kb_service import KbService
     from app.core.logger import logger
+    from app.services.kb_service import KbService
     form = await request.form()
     file = form.get("file")
     logger.info(f"[KB preview] form keys={list(form.keys())} file_type={type(file).__name__ if file else 'None'} content_type={request.headers.get('content-type','')[:60] if request.headers else 'no-header'}")

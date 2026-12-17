@@ -1,8 +1,9 @@
 """Pydantic 校验 schemas（请求/响应 DTO）。"""
 import json
 from datetime import datetime
-from typing import Optional, List, Any
-from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+from typing import Any, List, Optional
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 # ================ 用户 / 认证 ================

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from langgraph.graph import StateGraph, END
+from langgraph.graph import END, StateGraph
 
 from app.agent.nodes import _emit_agent_event, _get_last_user_query
 from app.agent.state import AgentState

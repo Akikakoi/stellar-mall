@@ -1,14 +1,15 @@
 """Agent 智能体服务层。"""
 from __future__ import annotations
+
 import asyncio
 import time
 from typing import AsyncGenerator, Optional
 
 from sqlalchemy.orm import Session
 
+from app.agent.metrics import record_agent_run
 from app.core.logger import logger
 from app.models import User
-from app.agent.metrics import record_agent_run
 
 
 class AgentChatService:
@@ -35,7 +36,7 @@ class AgentChatService:
             - {"type": "done", "tokens": N}  完成
         """
         from app.agent.graph import run_agent
-        from app.agent.nodes import set_agent_event_emitter, reset_agent_event_emitter
+        from app.agent.nodes import reset_agent_event_emitter, set_agent_event_emitter
 
         t0 = time.perf_counter()
         try:

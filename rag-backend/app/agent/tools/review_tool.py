@@ -1,8 +1,9 @@
-from langchain_core.tools import tool
 from typing import Optional
 
-from app.agent.tools.mall_client import call_mall
+from langchain_core.tools import tool
+
 from app.agent.tools._mall_response import unwrap_mall
+from app.agent.tools.mall_client import call_mall
 
 
 @tool("query_reviews")

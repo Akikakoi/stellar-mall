@@ -35,8 +35,14 @@ try:
 except Exception:
     pass
 
-DB = dict(host="127.0.0.1", port=3306, user="stellar", password="123456",
-          database="stellar_mall", charset="utf8mb4")
+DB = dict(
+    host=os.environ.get("DB_HOST", "127.0.0.1"),
+    port=int(os.environ.get("DB_PORT", "3306")),
+    user=os.environ.get("DB_USER", "stellar"),
+    password=os.environ.get("DB_PASSWORD", ""),
+    database=os.environ.get("DB_NAME", "stellar_mall"),
+    charset="utf8mb4",
+)
 
 EVENT_WEIGHT = {"view_item": 1.0, "add_to_cart": 3.0, "favorite": 4.0, "order_placed": 5.0}
 BEHAVIOR_DAYS = 90
@@ -676,7 +682,7 @@ def main():
                 cat_rows.append(dict(base=base, weight=cw, recall=r["recall"],
                                      ndcg=r["ndcg"], coverage=r["coverage"]))
         cat_rows.sort(key=lambda x: (-x["ndcg"], -x["recall"]))
-        print(f"\n  [类目先验] score ×= base + weight × 类目偏好占比（当前 0.80 / 0.40）")
+        print("\n  [类目先验] score ×= base + weight × 类目偏好占比（当前 0.80 / 0.40）")
         print(f"{'base':>6}{'weight':>8}{'Recall':>9}{'NDCG':>9}{'覆盖率':>9}")
         for x in cat_rows[:6]:
             print(f"{x['base']:>6.2f}{x['weight']:>8.2f}{x['recall']:>9.3f}"
@@ -690,7 +696,7 @@ def main():
             cross_rows.append(dict(cross=cw, recall=r["recall"], ndcg=r["ndcg"],
                                    coverage=r["coverage"]))
         cross_rows.sort(key=lambda x: (-x["ndcg"], -x["recall"]))
-        print(f"\n  [跨类目共现降权] 非同类目 CF 贡献系数（当前 0.35，越小越保守）")
+        print("\n  [跨类目共现降权] 非同类目 CF 贡献系数（当前 0.35，越小越保守）")
         print(f"{'系数':>6}{'Recall':>9}{'NDCG':>9}{'覆盖率':>9}")
         for x in cross_rows:
             print(f"{x['cross']:>6.2f}{x['recall']:>9.3f}{x['ndcg']:>9.3f}{x['coverage']:>9.3f}")
@@ -703,7 +709,7 @@ def main():
             seed_rows.append(dict(seed_weight=sw, recall=r["recall"], ndcg=r["ndcg"],
                                   coverage=r["coverage"]))
         seed_rows.sort(key=lambda x: (-x["ndcg"], -x["recall"]))
-        print(f"\n  [详情页 seed 权重] 用倒数第二个交互商品作 seed，预测最后一个（当前 0.45）")
+        print("\n  [详情页 seed 权重] 用倒数第二个交互商品作 seed，预测最后一个（当前 0.45）")
         print(f"{'seed':>6}{'Recall':>9}{'NDCG':>9}{'覆盖率':>9}")
         for x in seed_rows:
             print(f"{x['seed_weight']:>6.2f}{x['recall']:>9.3f}{x['ndcg']:>9.3f}{x['coverage']:>9.3f}")

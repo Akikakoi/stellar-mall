@@ -7,7 +7,7 @@ import com.stellar.mapper.MallOrderItemMapper;
 import com.stellar.mapper.MallOrderMapper;
 import com.stellar.service.CouponService;
 import com.stellar.service.OrderCancelService;
-import com.stellar.service.PointsService;
+import com.stellar.service.PointsFacade;
 import com.stellar.service.SkuStockService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +35,7 @@ public class OrderCancelServiceImpl implements OrderCancelService {
     private final MallOrderItemMapper mallOrderItemMapper;
     private final SkuStockService skuStockService;
     private final CouponService couponService;
-    private final PointsService pointsService;
+    private final PointsFacade pointsFacade;
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
@@ -64,13 +64,8 @@ public class OrderCancelServiceImpl implements OrderCancelService {
             }
         }
 
-        // 解冻积分（沿用“积分异常不阻断取消主流程”的既有语义：仅记日志）
-        try {
-            pointsService.unfreezePointsForOrder(order.getUserId(), order.getId());
-        } catch (Exception e) {
-            log.error("[OrderCancelService] 积分解冻失败（取消不受影响）: orderId={}, userId={}",
-                    order.getId(), order.getUserId(), e);
-        }
+        // 解冻积分（静默收口在 PointsFacade：失败记日志并入最终一致性补偿任务）
+        pointsFacade.unfreezeForOrderQuietly(order.getUserId(), order.getId());
 
         // 退还优惠券
         couponService.returnCouponByOrderId(order.getId());

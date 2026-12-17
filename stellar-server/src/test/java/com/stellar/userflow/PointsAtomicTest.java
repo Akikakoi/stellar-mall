@@ -1,6 +1,8 @@
 package com.stellar.userflow;
 
 import com.stellar.entity.PointsPayment;
+import com.stellar.entity.PointsRecord;
+import com.stellar.entity.PointsRule;
 import com.stellar.entity.UserPoints;
 import com.stellar.mapper.*;
 import com.stellar.service.UserMessageService;
@@ -8,11 +10,13 @@ import com.stellar.service.impl.PointsServiceImpl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -216,5 +220,138 @@ class PointsAtomicTest {
         assertEquals(0, reclaimed);
         verify(userPointsMapper, never()).deductPointsAtomic(anyLong(), anyInt());
         verify(pointsRecordMapper, never()).insert(any());
+    }
+
+    // ========== 奖励积分发放幂等 ==========
+
+    @Test @DisplayName("奖励积分已发放过 → 跳过规则查询与二次入账")
+    void earn_alreadyEarned_idempotent() {
+        PointsRecord earn = PointsRecord.builder()
+                .userId(USER_ID).type(1).points(88).bizType("ORDER").bizId(ORDER_ID.toString()).build();
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER", ORDER_ID.toString()))
+                .thenReturn(Collections.singletonList(earn));
+
+        pointsService.earnByOrder(USER_ID, ORDER_ID, BigDecimal.valueOf(88));
+
+        verify(pointsRuleMapper, never()).getByType(anyString());
+        verify(userPointsMapper, never()).addPointsAtomic(anyLong(), anyInt());
+        verify(pointsRecordMapper, never()).insert(any());
+        verifyNoInteractions(userMessageService);
+    }
+
+    @Test @DisplayName("奖励积分首次发放 → 按规则入账并写 ORDER 流水")
+    void earn_firstTime_creditsPoints() {
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER", ORDER_ID.toString()))
+                .thenReturn(Collections.emptyList());
+        PointsRule rule = PointsRule.builder().ruleType("ORDER").earnPoints(1)
+                .conditionValue(BigDecimal.ONE).status(1).build();
+        when(pointsRuleMapper.getByType("ORDER")).thenReturn(rule);
+        when(userPointsMapper.getByUserId(USER_ID)).thenReturn(userPoints(0, 0, 0));
+        when(userPointsMapper.addPointsAtomic(USER_ID, 88)).thenReturn(1);
+        when(pointsRecordMapper.insert(any())).thenReturn(1);
+        when(mallOrderMapper.getById(ORDER_ID)).thenReturn(null);
+
+        pointsService.earnByOrder(USER_ID, ORDER_ID, BigDecimal.valueOf(88));
+
+        verify(userPointsMapper).addPointsAtomic(USER_ID, 88);
+        ArgumentCaptor<PointsRecord> cap = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(cap.capture());
+        assertEquals("ORDER", cap.getValue().getBizType());
+        assertEquals(ORDER_ID.toString(), cap.getValue().getBizId());
+        assertEquals(88, cap.getValue().getPoints());
+        verify(userMessageService).createMessage(eq(USER_ID), eq("POINTS_EARN"), any(), any(), eq(ORDER_ID));
+    }
+
+    // ========== 退款按比例退还抵扣积分（售后单维度幂等） ==========
+
+    @Test @DisplayName("退款退积分：按比例退还，且不超过剩余可退积分数")
+    void refundPoints_cappedByRemainingRefundable() {
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER_REFUND", ORDER_ID + ":55"))
+                .thenReturn(Collections.emptyList());
+        when(pointsPaymentMapper.listByOrderAndUser(ORDER_ID, USER_ID)).thenReturn(Arrays.asList(
+                PointsPayment.builder().orderId(ORDER_ID).userId(USER_ID).type(2).points(100)
+                        .amount(BigDecimal.TEN).build(),
+                PointsPayment.builder().orderId(ORDER_ID).userId(USER_ID).type(3).points(30).build()));
+        when(userPointsMapper.getByUserId(USER_ID)).thenReturn(userPoints(970, 0, 1));
+        when(userPointsMapper.addPointsAtomic(USER_ID, 70)).thenReturn(1);
+        when(pointsRecordMapper.insert(any())).thenReturn(1);
+        when(pointsPaymentMapper.insert(any())).thenReturn(1);
+        when(mallOrderMapper.getById(ORDER_ID)).thenReturn(null);
+
+        int refunded = pointsService.refundPointsForOrder(
+                USER_ID, ORDER_ID, new BigDecimal("0.7143"), "55");
+
+        // 100 * 0.7143 = 71.43 → 71，但仅剩 70 可退 → 封顶 70
+        assertEquals(70, refunded);
+        verify(userPointsMapper).addPointsAtomic(USER_ID, 70);
+        ArgumentCaptor<PointsRecord> recordCap = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(recordCap.capture());
+        assertEquals("ORDER_REFUND", recordCap.getValue().getBizType());
+        assertEquals(ORDER_ID + ":55", recordCap.getValue().getBizId());
+        assertEquals(70, recordCap.getValue().getPoints());
+        ArgumentCaptor<PointsPayment> payCap = ArgumentCaptor.forClass(PointsPayment.class);
+        verify(pointsPaymentMapper).insert(payCap.capture());
+        assertEquals(3, payCap.getValue().getType());
+        assertEquals(70, payCap.getValue().getPoints());
+    }
+
+    @Test @DisplayName("退款退积分：同一售后单已退过 → 幂等返回 0")
+    void refundPoints_sameRefundKey_idempotent() {
+        PointsRecord existing = PointsRecord.builder()
+                .userId(USER_ID).type(1).points(50).bizType("ORDER_REFUND")
+                .bizId(ORDER_ID + ":55").build();
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER_REFUND", ORDER_ID + ":55"))
+                .thenReturn(Collections.singletonList(existing));
+
+        int refunded = pointsService.refundPointsForOrder(
+                USER_ID, ORDER_ID, new BigDecimal("0.5"), "55");
+
+        assertEquals(0, refunded);
+        verifyNoInteractions(pointsPaymentMapper, userPointsMapper);
+        verify(pointsRecordMapper, never()).insert(any());
+    }
+
+    @Test @DisplayName("退款退积分：订单未实际扣除积分 → 返回 0")
+    void refundPoints_noConsumedPoints_returnsZero() {
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER_REFUND", ORDER_ID + ":55"))
+                .thenReturn(Collections.emptyList());
+        when(pointsPaymentMapper.listByOrderAndUser(ORDER_ID, USER_ID)).thenReturn(
+                Collections.singletonList(PointsPayment.builder()
+                        .orderId(ORDER_ID).userId(USER_ID).type(1).points(100)
+                        .amount(BigDecimal.TEN).build()));
+
+        int refunded = pointsService.refundPointsForOrder(
+                USER_ID, ORDER_ID, new BigDecimal("0.5"), "55");
+
+        assertEquals(0, refunded);
+        verifyNoInteractions(userPointsMapper);
+        verify(pointsRecordMapper, never()).insert(any());
+        verify(pointsPaymentMapper, never()).insert(any());
+    }
+
+    @Test @DisplayName("退款退积分：未传售后 key 时回退为 orderId，比例四舍五入")
+    void refundPoints_blankKeyDefaultsToOrderIdAndRoundsHalfUp() {
+        String keyedBizId = ORDER_ID + ":" + ORDER_ID;
+        when(pointsRecordMapper.findByBiz(USER_ID, "ORDER_REFUND", keyedBizId))
+                .thenReturn(Collections.emptyList());
+        when(pointsPaymentMapper.listByOrderAndUser(ORDER_ID, USER_ID)).thenReturn(
+                Collections.singletonList(PointsPayment.builder()
+                        .orderId(ORDER_ID).userId(USER_ID).type(2).points(100)
+                        .amount(BigDecimal.TEN).build()));
+        when(userPointsMapper.getByUserId(USER_ID)).thenReturn(userPoints(0, 0, 1));
+        when(userPointsMapper.addPointsAtomic(USER_ID, 56)).thenReturn(1);
+        when(pointsRecordMapper.insert(any())).thenReturn(1);
+        when(pointsPaymentMapper.insert(any())).thenReturn(1);
+        when(mallOrderMapper.getById(ORDER_ID)).thenReturn(null);
+
+        int refunded = pointsService.refundPointsForOrder(
+                USER_ID, ORDER_ID, new BigDecimal("0.5556"), " ");
+
+        // 100 * 0.5556 = 55.56 → HALF_UP 56
+        assertEquals(56, refunded);
+        verify(userPointsMapper).addPointsAtomic(USER_ID, 56);
+        ArgumentCaptor<PointsRecord> cap = ArgumentCaptor.forClass(PointsRecord.class);
+        verify(pointsRecordMapper).insert(cap.capture());
+        assertEquals(keyedBizId, cap.getValue().getBizId());
     }
 }

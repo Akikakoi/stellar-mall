@@ -4,15 +4,15 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-
 from contextlib import asynccontextmanager
 from datetime import datetime
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.core.database import init_db, SessionLocal
+from app.core.database import SessionLocal, init_db
 from app.core.exceptions import ok, register_exception_handlers
 from app.core.logger import logger
 from app.core.security import hash_password
@@ -207,18 +207,22 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.APP_NAME,
-        description="基于 LangChain + ChromaDB + 通义千问 的电商商品RAG智能问答系统",
+        description="基于 LangChain + Elasticsearch + DeepSeek/通义千问 的电商商品 RAG 智能问答系统",
         version="1.0.0",
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url="/redoc",
     )
 
-    # CORS：允许所有来源（开发阶段），生产应配置白名单
+    # CORS：来源由 CORS_ALLOW_ORIGINS 配置（逗号分隔白名单；开发默认 *）
+    # 浏览器规范不允许 Allow-Origin: * 与 Allow-Credentials: true 并存，
+    # 通配来源时关闭 credentials；生产环境由 Settings 强制要求显式白名单
+    cors_origins = settings.CORS_ORIGIN_LIST or ["*"]
+    allow_wildcard_origin = "*" in cors_origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=not allow_wildcard_origin,
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=["*"],
@@ -282,8 +286,8 @@ def create_app() -> FastAPI:
             except ImportError:
                 pass
             # —— 否则 urllib.request（标准库，一定存在）——
-            import urllib.request
             import urllib.error
+            import urllib.request
             req = urllib.request.Request(health_url, method="GET")
             with urllib.request.urlopen(req, timeout=3) as resp:
                 status = getattr(resp, "status", getattr(resp, "getcode", lambda: 200)())
@@ -307,6 +311,7 @@ def create_app() -> FastAPI:
         database_status = "DOWN"
         try:
             from sqlalchemy import text
+
             from app.core.database import engine
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
@@ -335,7 +340,9 @@ def create_app() -> FastAPI:
         return body
 
     # ---------- API 路由挂载 ----------
-    from app.api import auth, conversation, chat, knowledge_base, admin as admin_api, internal as internal_sync, embed, daily_report, chat_bi, suggestions
+    from app.api import admin as admin_api
+    from app.api import auth, chat, chat_bi, conversation, daily_report, embed, knowledge_base, suggestions
+    from app.api import internal as internal_sync
     API_PREFIX = "/api"
     app.include_router(auth.router, prefix=API_PREFIX, tags=["认证授权"])
     app.include_router(conversation.router, prefix=API_PREFIX, tags=["会话管理"])

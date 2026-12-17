@@ -6,6 +6,7 @@ import com.stellar.dto.SpuPageQueryDTO;
 import com.stellar.dto.SpuSaveDTO;
 import com.stellar.elasticsearch.service.SpuSearchService;
 import com.stellar.entity.Spu;
+import com.stellar.exception.BaseException;
 import com.stellar.result.PageResult;
 import com.stellar.result.Result;
 import com.stellar.service.SpuService;
@@ -75,6 +76,17 @@ public class SpuController {
     @PostMapping("/batch-status/{status}")
     @ApiOperation("批量上下架：status=1 上架 / 0 下架")
     public Result<String> batchOnOffShelf(@RequestBody List<Long> ids, @PathVariable Integer status) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BaseException("商品ID列表不能为空");
+        }
+        if (ids.size() > 500) {
+            throw new BaseException("一次最多操作500个商品");
+        }
+        for (Long id : ids) {
+            if (id == null || id <= 0) {
+                throw new BaseException("商品ID不合法");
+            }
+        }
         spuService.batchOnOffShelf(ids, status);
         return Result.success();
     }

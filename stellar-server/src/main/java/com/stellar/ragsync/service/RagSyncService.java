@@ -64,4 +64,12 @@ public interface RagSyncService {
 
     /** 管理端：outbox 统计：total / synced / pending / failed。 */
     Map<String, Long> stats();
+
+    /**
+     * 清理已同步成功且超过保留天数的历史 outbox 记录，避免表无限增长。
+     *
+     * @param retentionDays 保留天数（<=0 表示不清理）
+     * @return 实际删除条数
+     */
+    int cleanupSynced(int retentionDays);
 }

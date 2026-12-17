@@ -8,6 +8,7 @@ P2 迁移说明：
   全量重建与后过滤召回损失问题一并消失。
 """
 from __future__ import annotations
+
 import threading
 from typing import List, Optional, Tuple
 

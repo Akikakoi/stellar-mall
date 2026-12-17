@@ -57,6 +57,8 @@ const props = defineProps({
 const expanded = ref(false)
 
 function fixGarbledText(str: any) {
+  // 需要显式匹配控制字符区间来判断字符串是否已正常（GBK 乱码修复前的探测）
+  // eslint-disable-next-line no-control-regex
   if (!str || /^[\x00-\x7F\u4e00-\u9fff\u3400-\u4dbf\s]*$/.test(str)) return str
   try {
     const decoder = new TextDecoder('gbk')

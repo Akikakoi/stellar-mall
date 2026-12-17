@@ -17,6 +17,16 @@ VALUES
      1, NOW(), 0, NOW(), 0)
 ON DUPLICATE KEY UPDATE password = VALUES(password), status = 1;
 
+-- 前端真实后端 E2E（frontend/e2e/flows/order-flow.spec.js）用的账号，密码同样 123456。
+-- 与 ci-user 分开，避免 Playwright 的登录/加购污染 backend_e2e.py 对 user 1 的断言。
+INSERT INTO stellar_mall_user
+    (id, email, nickname, password, status, create_time, create_user, update_time, update_user)
+VALUES
+    (2, 'test@stellar.com', 'E2E User',
+     '$2b$10$GVn99SZYM4CueM5pNRImuOi1ysJib26MDOAw0wWsOTalV.z7EaHfy',
+     1, NOW(), 0, NOW(), 0)
+ON DUPLICATE KEY UPDATE password = VALUES(password), status = 1;
+
 -- 积分账户：5200 可用，其中一笔 200 积分已到期，供 e2e 验证过期扫描。
 -- 扫描后应剩余 5000，后续下单抵扣/取消/退款断言都以该值为基线。
 INSERT INTO stellar_user_points

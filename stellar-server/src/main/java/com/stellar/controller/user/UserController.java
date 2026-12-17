@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -41,8 +42,8 @@ public class UserController {
 
     @RateLimit(key = "login", maxRequests = 10, windowSeconds = 60)
     @PostMapping("/login")
-    @ApiOperation("C 端用户登录：邮箱 + 密码。首次登录自动注册")
-    public Result<MallUserLoginVO> login(@RequestBody MallUserLoginDTO dto) {
+    @ApiOperation("C 端用户登录：邮箱 + 密码（仅认证已注册用户，注册请走邮箱验证码）")
+    public Result<MallUserLoginVO> login(@RequestBody @Valid MallUserLoginDTO dto) {
         return Result.success(mallUserService.login(dto));
     }
 
@@ -67,7 +68,7 @@ public class UserController {
 
     @PostMapping("/refresh")
     @ApiOperation("用 refresh token 换新的 access + refresh token")
-    public Result<MallUserLoginVO> refresh(@RequestBody RefreshRequest req) {
+    public Result<MallUserLoginVO> refresh(@RequestBody @Valid RefreshRequest req) {
         return Result.success(mallUserService.refresh(req.getRefreshToken()));
     }
 
@@ -92,6 +93,8 @@ public class UserController {
 
     @lombok.Data
     public static class RefreshRequest {
+        @NotBlank(message = "refreshToken不能为空")
+        @Size(max = 2048, message = "refreshToken长度不能超过2048个字符")
         private String refreshToken;
     }
 
@@ -117,7 +120,7 @@ public class UserController {
 
     @PutMapping("/profile")
     @ApiOperation("更新当前用户资料")
-    public Result<String> updateProfile(@RequestBody MallUserProfileUpdateDTO dto) {
+    public Result<String> updateProfile(@RequestBody @Valid MallUserProfileUpdateDTO dto) {
         mallUserService.updateProfile(BaseContext.getCurrentId(), dto);
         return Result.success();
     }
@@ -183,10 +186,13 @@ public class UserController {
     @Data
     public static class EmailLoginDTO {
         @NotBlank @Email(message = "邮箱格式不正确")
+        @Size(max = 100, message = "邮箱长度不能超过100个字符")
         private String email;
         @NotBlank
+        @Size(max = 20, message = "验证码类型长度不能超过20个字符")
         private String type;    // LOGIN / REGISTER
         @NotBlank
+        @Size(max = 10, message = "验证码长度不能超过10个字符")
         private String code;
         /** 图形验证码 ID（来自 /captcha/image 返回） */
         private String captchaId;
@@ -197,14 +203,17 @@ public class UserController {
     @Data
     public static class EmailChangeCodeDTO {
         @NotBlank @Email(message = "邮箱格式不正确")
+        @Size(max = 100, message = "邮箱长度不能超过100个字符")
         private String email;
     }
 
     @Data
     public static class EmailChangeDTO {
         @NotBlank @Email(message = "邮箱格式不正确")
+        @Size(max = 100, message = "邮箱长度不能超过100个字符")
         private String email;
         @NotBlank(message = "验证码不能为空")
+        @Size(max = 10, message = "验证码长度不能超过10个字符")
         private String code;
     }
 }

@@ -74,6 +74,7 @@ class OrderServiceProxyTest {
     @Mock private NotificationService notificationService;
     @Mock private PointsService pointsService;
     @Mock private PointsFacade pointsFacade;
+    @Mock private SalesFacade salesFacade;
     @Mock private OrderCancelService orderCancelService;
     @Mock private OrderExpireEventPublisher orderExpireEventPublisher;
 
@@ -498,16 +499,11 @@ class OrderServiceProxyTest {
             when(mallOrderMapper.casUpdateStatus(ORDER_ID,
                     OrderStatus.PENDING.getBackendValue(), OrderStatus.PAID.getBackendValue())).thenReturn(1);
 
-            List<MallOrderItem> items = Collections.singletonList(
-                    orderItem(1L, ORDER_ID, 10L, 1L, "SPU1", 2, BigDecimal.valueOf(100)));
-            when(mallOrderItemMapper.listByOrderId(ORDER_ID)).thenReturn(items);
-            when(spuMapper.incrSaleCount(1L, 2)).thenReturn(1);
-
             orderService.pay(ORDER_ID, USER_ID, 1);
 
             verify(mallOrderMapper).casUpdateStatus(ORDER_ID,
                     OrderStatus.PENDING.getBackendValue(), OrderStatus.PAID.getBackendValue());
-            verify(spuMapper).incrSaleCount(1L, 2);
+            verify(salesFacade).incrementForOrderQuietly(ORDER_ID);
             verify(pointsFacade).consumeFrozenForOrderQuietly(USER_ID, ORDER_ID);
             verify(pointsFacade).earnForOrderQuietly(eq(USER_ID), eq(ORDER_ID), any());
         }
@@ -518,8 +514,6 @@ class OrderServiceProxyTest {
                     BigDecimal.valueOf(200), BigDecimal.valueOf(200));
             when(mallOrderMapper.getById(ORDER_ID)).thenReturn(o);
             when(mallOrderMapper.updatePayMethod(ORDER_ID, 4)).thenReturn(1);
-
-            when(mallOrderItemMapper.listByOrderId(ORDER_ID)).thenReturn(Collections.emptyList());
 
             orderService.pay(ORDER_ID, USER_ID, 4);
 
@@ -811,7 +805,7 @@ class OrderServiceProxyTest {
             orderService.completeRefund(ORDER_ID, 10L);
 
             verify(skuStockService).rollback(eq(10L), eq(3), any());
-            verify(spuMapper).decrSaleCount(1L, 3);
+            verify(salesFacade).decrementForRefundQuietly(ORDER_ID, 10L);
             verify(mallOrderMapper).markRefunded(ORDER_ID);
             verify(mallOrderMapper, never()).markPartialRefunded(ORDER_ID);
         }
@@ -830,7 +824,7 @@ class OrderServiceProxyTest {
             orderService.completeRefund(ORDER_ID, 10L);
 
             verify(skuStockService).rollback(eq(10L), eq(3), any());
-            verify(spuMapper).decrSaleCount(1L, 3);
+            verify(salesFacade).decrementForRefundQuietly(ORDER_ID, 10L);
             verify(mallOrderMapper).markPartialRefunded(ORDER_ID);
             verify(mallOrderMapper, never()).markRefunded(ORDER_ID);
         }
@@ -848,7 +842,7 @@ class OrderServiceProxyTest {
             orderService.completeRefund(ORDER_ID, 10L, false);
 
             verify(skuStockService, never()).rollback(anyLong(), anyInt(), any());
-            verify(spuMapper).decrSaleCount(1L, 3);
+            verify(salesFacade).decrementForRefundQuietly(ORDER_ID, 10L);
             verify(mallOrderMapper).markPartialRefunded(ORDER_ID);
         }
 
@@ -1132,7 +1126,7 @@ class OrderServiceProxyTest {
             for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
                 sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
             }
-            verify(pointsService).unfreezePointsForOrder(USER_ID, ORDER_ID);
+            verify(pointsFacade).unfreezeAfterRollbackQuietly(USER_ID, ORDER_ID);
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }

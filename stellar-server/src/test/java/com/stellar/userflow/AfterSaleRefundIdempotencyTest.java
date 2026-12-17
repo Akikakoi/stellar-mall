@@ -115,7 +115,8 @@ class AfterSaleRefundIdempotencyTest {
         verify(walletService).refundToWallet(USER_ID, ORDER_ID, AMOUNT);
         verify(couponService).returnCouponByOrderId(ORDER_ID);
         verify(pointsFacade).reclaimEarnForOrderQuietly(USER_ID, ORDER_ID);
-        verify(pointsFacade).refundForOrderQuietly(eq(USER_ID), eq(ORDER_ID), any(BigDecimal.class));
+        verify(pointsFacade).refundForOrderQuietly(eq(USER_ID), eq(ORDER_ID),
+                any(BigDecimal.class), eq(String.valueOf(AFTER_SALE_ID)));
         verify(userMessageService).createMessage(
                 eq(USER_ID), eq("AFTER_SALE_COMPLETED"), any(), any(), eq(ORDER_ID));
     }
@@ -148,7 +149,8 @@ class AfterSaleRefundIdempotencyTest {
 
         verify(pointsFacade, never()).reclaimEarnForOrderQuietly(USER_ID, ORDER_ID);
         verify(couponService, never()).returnCouponByOrderId(ORDER_ID);
-        verify(pointsFacade).refundForOrderQuietly(eq(USER_ID), eq(ORDER_ID), any(BigDecimal.class));
+        verify(pointsFacade).refundForOrderQuietly(eq(USER_ID), eq(ORDER_ID),
+                any(BigDecimal.class), eq(String.valueOf(AFTER_SALE_ID)));
     }
 
     @Test

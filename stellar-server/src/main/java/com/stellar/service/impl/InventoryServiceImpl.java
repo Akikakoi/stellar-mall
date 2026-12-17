@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -37,6 +38,10 @@ public class InventoryServiceImpl implements InventoryService {
 
     private final SkuMapper skuMapper;
     private final StockLogMapper stockLogMapper;
+
+    private static final int MAX_BATCH_ITEMS = 500;
+    private static final int MAX_STOCK_CHANGE = 1_000_000;
+    private static final int MAX_REMARK_LENGTH = 255;
 
     @Override
     public PageResult pageInventory(Integer page, Integer pageSize, String name, Integer lowStock) {
@@ -126,14 +131,35 @@ public class InventoryServiceImpl implements InventoryService {
         if (items == null || items.isEmpty()) {
             return;
         }
+        if (items.size() > MAX_BATCH_ITEMS) {
+            throw new BaseException("单次批量调整不能超过" + MAX_BATCH_ITEMS + "条");
+        }
 
         // ================= 1. 解析入参 =================
         List<ParsedItem> parsed = new ArrayList<>(items.size());
-        for (Map<String, Object> item : items) {
-            Long skuId = Long.valueOf(item.get("skuId").toString());
-            Integer delta = item.get("delta") != null ? Integer.valueOf(item.get("delta").toString()) : null;
-            Integer warnStock = item.get("warnStock") != null ? Integer.valueOf(item.get("warnStock").toString()) : null;
-            String remark = item.get("remark") != null ? item.get("remark").toString() : null;
+        for (int i = 0; i < items.size(); i++) {
+            Map<String, Object> item = items.get(i);
+            if (item == null) {
+                throw new BaseException("第" + (i + 1) + "条库存调整数据不能为空");
+            }
+            Long skuId = parseLongField(item.get("skuId"), "skuId", i);
+            if (skuId <= 0) {
+                throw new BaseException("第" + (i + 1) + "条 skuId 必须为正整数");
+            }
+            Integer delta = parseIntField(item.get("delta"), "delta", i);
+            if (delta != null && (delta < -MAX_STOCK_CHANGE || delta > MAX_STOCK_CHANGE)) {
+                throw new BaseException("第" + (i + 1) + "条库存调整量超出范围（-"
+                        + MAX_STOCK_CHANGE + " ~ " + MAX_STOCK_CHANGE + "）");
+            }
+            Integer warnStock = parseIntField(item.get("warnStock"), "warnStock", i);
+            if (warnStock != null && (warnStock < 0 || warnStock > MAX_STOCK_CHANGE)) {
+                throw new BaseException("第" + (i + 1) + "条预警库存超出范围（0 ~ " + MAX_STOCK_CHANGE + "）");
+            }
+            Object remarkVal = item.get("remark");
+            String remark = remarkVal == null ? null : remarkVal.toString();
+            if (remark != null && remark.length() > MAX_REMARK_LENGTH) {
+                throw new BaseException("第" + (i + 1) + "条备注长度不能超过" + MAX_REMARK_LENGTH + "个字符");
+            }
             parsed.add(new ParsedItem(skuId, delta, warnStock, remark));
         }
 
@@ -227,6 +253,42 @@ public class InventoryServiceImpl implements InventoryService {
         List<StockLog> list = stockLogMapper.page(skuId, keyword, type, begin, end, offset, pageSize);
         long total = stockLogMapper.count(skuId, keyword, type, begin, end);
         return new PageResult(total, list == null ? new ArrayList<>() : new ArrayList<>(list));
+    }
+
+    private Long parseLongField(Object raw, String field, int index) {
+        if (raw == null) {
+            throw new BaseException("第" + (index + 1) + "条缺少 " + field);
+        }
+        try {
+            if (raw instanceof Number) {
+                return new BigDecimal(raw.toString()).longValueExact();
+            }
+            String text = raw.toString().trim();
+            if (text.isEmpty()) {
+                throw new NumberFormatException("empty");
+            }
+            return Long.parseLong(text);
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new BaseException("第" + (index + 1) + "条 " + field + " 格式不正确");
+        }
+    }
+
+    private Integer parseIntField(Object raw, String field, int index) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            if (raw instanceof Number) {
+                return new BigDecimal(raw.toString()).intValueExact();
+            }
+            String text = raw.toString().trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            return Integer.parseInt(text);
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new BaseException("第" + (index + 1) + "条 " + field + " 格式不正确");
+        }
     }
 
     /** 批量入参解析结果（仅内部使用）。 */

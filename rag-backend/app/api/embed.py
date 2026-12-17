@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.internal import _require_sync_secret
-from app.rag.embeddings import get_embeddings
 from app.core.logger import logger
+from app.rag.embeddings import get_embeddings
 
 router = APIRouter()
 

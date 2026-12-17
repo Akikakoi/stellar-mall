@@ -234,8 +234,9 @@ def sync_spu(
 
     # === 精准失效 LLM 缓存 ===
     try:
-        from app.rag.llm_cache import get_llm_cache
         import asyncio
+
+        from app.rag.llm_cache import get_llm_cache
         asyncio.run(get_llm_cache().invalidate_by_product_ids([int(req.spu_id)]))
     except Exception:
         pass  # 缓存失效异常不影响主流程

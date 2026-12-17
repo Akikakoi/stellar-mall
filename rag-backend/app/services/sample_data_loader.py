@@ -1,5 +1,6 @@
 """首次启动：若知识库为空，自动把 sample_data_dir 的样例文档入库。"""
 from __future__ import annotations
+
 from pathlib import Path
 
 from app.config import settings
@@ -31,7 +32,8 @@ def load_sample_data_if_empty() -> None:
         for fp in files:
             try:
                 # 复制到上传目录（便于后续删除/管理）
-                import shutil, uuid
+                import shutil
+                import uuid
                 uid = uuid.uuid4().hex[:10]
                 uploads_dir = Path(settings.BASE_DIR) / settings.UPLOAD_DIR
                 uploads_dir.mkdir(parents=True, exist_ok=True)

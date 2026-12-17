@@ -682,7 +682,8 @@ public class AfterSaleServiceImpl implements AfterSaleService {
             pointsFacade.reclaimEarnForOrderQuietly(afterSale.getUserId(), afterSale.getOrderId());
         }
 
-        // 2) 按退款比例退还抵扣积分（比例计算在 Facade 内，口径：与订单实付金额同口径）
-        pointsFacade.refundForOrderQuietly(afterSale.getUserId(), afterSale.getOrderId(), afterSale.getAmount());
+        // 2) 按退款比例退还抵扣积分（比例计算在 Facade 内，口径：与订单实付金额同口径；售后单维度幂等）
+        pointsFacade.refundForOrderQuietly(afterSale.getUserId(), afterSale.getOrderId(),
+                afterSale.getAmount(), String.valueOf(afterSale.getId()));
     }
 }

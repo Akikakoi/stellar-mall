@@ -19,25 +19,25 @@ import asyncio
 import json
 from typing import Optional
 
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 
-from app.core.logger import logger
-from app.rag.llm import get_langchain_chat
-from app.agent.react_safety import safe_invoke, IdempotencyGuard, RedisIdempotencyGuard
+from app.agent.react_safety import IdempotencyGuard, RedisIdempotencyGuard, safe_invoke
 from app.agent.tool_registry import REACT_TOOL_NAMES
 from app.agent.tools import (
+    add_to_cart_tool,
     kb_search_tool,
-    query_order_tool,
+    product_search_tool,
     query_cart_tool,
     query_favorite_tool,
-    query_wallet_tool,
+    query_order_tool,
     query_reviews_tool,
-    product_search_tool,
+    query_wallet_tool,
     update_cart_item_tool,
-    add_to_cart_tool,
 )
 from app.agent.tools.resolve_sku_tool import resolve_sku_tool
+from app.core.logger import logger
+from app.rag.llm import get_langchain_chat
 
 # 幂等窗口:同一写操作在窗口期内只允许执行一次(防 ReAct 循环重复提交)
 _IDEMPOTENCY_TTL = 300

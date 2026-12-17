@@ -1,39 +1,59 @@
 """LangGraph 节点逻辑：意图识别、参数检查、工具执行、回答生成等。"""
 from __future__ import annotations
+
 import hashlib
 import json
 import re
 import time
 from contextvars import ContextVar
-from typing import Callable, Dict, Any, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.config import settings
-from app.core.logger import logger
-from app.rag.llm import get_langchain_chat
-from app.rag.llm_cache import get_cache_sync, put_cache_sync, single_flight_sync
-from app.rag import llm_cache as llm_cache_module
-from app.rag.retriever import get_query_cache
-from app.agent.state import AgentState
-from app.agent.prompts import INTENT_CLASSIFICATION_PROMPT, AGENT_SYSTEM_PROMPT, PARAM_MISSING_PROMPT, CONTEXT_REWRITE_PROMPT
-from app.agent.suggestions import gen_suggestions_sync, rule_suggestions
-from app.agent.tools import (
-    kb_search_tool, kb_spec_compare, query_order_tool, apply_after_sales_tool,
-    query_cart_tool, clear_cart_tool, delete_cart_item_tool, update_cart_item_tool,
-    cancel_order_tool, confirm_receipt_tool, query_favorite_tool,
-    add_to_cart_tool, query_wallet_tool, product_search_tool, query_reviews_tool,
+from app.agent.metrics import record_intent
+from app.agent.prompts import (
+    AGENT_SYSTEM_PROMPT,
+    CONTEXT_REWRITE_PROMPT,
+    INTENT_CLASSIFICATION_PROMPT,
+    PARAM_MISSING_PROMPT,
 )
-from app.agent.tools.kb_tool import kb_specs_for_products
-from app.agent.tools.resolve_sku_tool import resolve_sku_tool
+from app.agent.state import AgentState
+from app.agent.suggestions import gen_suggestions_sync, rule_suggestions
 from app.agent.tool_registry import (
     HIGH_RISK_WRITE_INTENTS as _REGISTRY_HIGH_RISK_WRITE_INTENTS,
+)
+from app.agent.tool_registry import (
     INTENT_DESC_MAP,
     INTENT_TO_TOOL,
     TOOL_REQUIRED_PARAMS,
     is_confirmed,
 )
-from app.agent.metrics import record_intent
+from app.agent.tools import (
+    add_to_cart_tool,
+    apply_after_sales_tool,
+    cancel_order_tool,
+    clear_cart_tool,
+    confirm_receipt_tool,
+    delete_cart_item_tool,
+    kb_search_tool,
+    kb_spec_compare,
+    product_search_tool,
+    query_cart_tool,
+    query_favorite_tool,
+    query_order_tool,
+    query_reviews_tool,
+    query_wallet_tool,
+    update_cart_item_tool,
+)
+from app.agent.tools.kb_tool import kb_specs_for_products
+from app.agent.tools.resolve_sku_tool import resolve_sku_tool
+from app.config import settings
+from app.core.logger import logger
+from app.core.text_normalize import normalize_query_text
+from app.rag import llm_cache as llm_cache_module
+from app.rag.llm import get_langchain_chat
+from app.rag.llm_cache import get_cache_sync, put_cache_sync, single_flight_sync
+from app.rag.retriever import get_query_cache
 
 
 def _prompt_hash(name: str) -> str:
@@ -141,6 +161,7 @@ def _extract_spec_attrs(query: str) -> str:
     例如："哪一款手机充电功率最高" → "充电功率 有线快充"
         "哪个笔记本屏幕最好" → "屏幕 分辨率 刷新率"
     """
+    query = normalize_query_text(query)
     found = set()
     for kw, attrs in _SPEC_ATTR_KEYWORDS.items():
         if kw in query:
@@ -149,7 +170,7 @@ def _extract_spec_attrs(query: str) -> str:
     return " ".join(sorted(found))
 
 
-# 用户问题中的品类关键词 → KB 文档 tags 值（用于 ChromaDB tags_filter 过滤）
+# 用户问题中的品类关键词 → KB 文档 tags 值（用于知识库 tags_filter 过滤）
 _QUERY_CATEGORY_TO_TAG = {
     "手机": "智能手机",
     "平板": "平板电脑",
@@ -161,10 +182,26 @@ _QUERY_CATEGORY_TO_TAG = {
     "耳机": "智能穿戴",
     "眼镜": "智能穿戴",
     "戒指": "智能穿戴",
+    "健康监测": "智能穿戴",
+    "睡眠监测": "智能穿戴",
     "穿戴": "智能穿戴",
     "路由": "其他",
     "充电器": "其他",
     "充电宝": "其他",
+    "移动电源": "其他",
+    # 产品线名：问题里没有“笔记本/手环”等品类词时，用型号词补出品类，
+    # 避免同一问题的原句与改写句走不同的检索路径（证据集合因此不一致）。
+    "airbook": "笔记本电脑",
+    "probook": "笔记本电脑",
+    "gamepro": "笔记本电脑",
+    "creator": "笔记本电脑",
+    "book": "笔记本电脑",
+    "tab": "平板电脑",
+    "band": "智能穿戴",
+    "watch": "智能穿戴",
+    "smartring": "智能穿戴",
+    "buds": "智能穿戴",
+    "glasses": "智能穿戴",
 }
 
 
@@ -175,8 +212,9 @@ def _resolve_query_tags(query: str) -> list | None:
         "哪个笔记本屏幕最好" → ["笔记本电脑"]
         "平板电脑哪款最便宜" → ["平板电脑"]
     """
+    query_lower = normalize_query_text(query).lower()
     for kw, tag in sorted(_QUERY_CATEGORY_TO_TAG.items(), key=lambda x: len(x[0]), reverse=True):
-        if kw in query:
+        if kw.lower() in query_lower:
             return [tag]
     return None
 
@@ -463,7 +501,7 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
     """参数检查节点：检查当前意图对应的工具参数是否齐全。"""
     import re
     intent = state.get("intent", "other")
-    query = _get_last_user_query(state)
+    query = normalize_query_text(_get_last_user_query(state))
     tool_name = INTENT_TO_TOOL.get(intent)
 
     # 用户明确要求使用知识库时，强制走 kb_search，避免被"比较/搜索"意图带偏到商城 API
@@ -494,6 +532,7 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
             r'(充电|功率|瓦|电池|续航|屏幕|拍照|像素|内存|存储|处理器|芯片|参数|配置|规格).*(比较|对比|哪[一款个]|哪个|最好|最高|最快|最强|最大|最小|最便宜|最贵)',
             r'.*(哪[一款个]).*(哪[一款个]).*',
             r'(一共|总共|到底)?有几[款个种台].*',
+            r'.*(多少|几)\s*[种款个台].*',
             r'(列出|列举|全部|所有).*[款个商品品类].*',
             r'有多少[款个台种].*',
             r'.*知识库.*有几.*',
@@ -504,6 +543,12 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
             # 单产品问特性："是否支持反向充电" / "能不能快充" / "支持无线充电吗"
             r'(是否|能不能|可以|能)\s*(支持|用|使用)?.{0,10}(充电|快充|无线|反向|防水|NFC|红外|指纹|蓝牙|WiFi|5G)',
             r'(支持|兼容|具备|配备|内置).{0,10}(充电|快充|无线|反向|防水|NFC|红外|指纹|蓝牙|WiFi|5G)',
+            # 规格词在前、品类词在后："天玑 9300 芯片的平板有哪些" / "能测血压的智能手表"
+            r'.*(\d+\s*(?:mAh|毫安)|\d+\s*W|快充|无线充|eSIM|存储卡|扩容|ECG|心电图|血压|心率|血氧|防水|芯片|处理器|续航|健康监测|睡觉|睡眠).*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*',
+            # 品类词在前、规格词与问法在后："手机快充有哪些" / "平板支持扩容的有哪几款"
+            r'.*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*(快充|充电|续航|屏幕|像素|内存|存储|存储卡|扩容|防水|eSIM|ECG|心电图|血压|心率|血氧|芯片|处理器).*(有哪些|哪几款|哪些|推荐|哪款|哪个|什么).*',
+            # 问法在前、品类词与规格词在后："哪些平板电脑可以插存储卡来扩容"
+            r'.*(有哪些|哪几款|哪些|推荐|哪款|哪个|什么).*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*(快充|充电|续航|屏幕|像素|内存|存储|存储卡|扩容|防水|eSIM|ECG|心电图|血压|心率|血氧|芯片|处理器).*',
         ]
         if any(re.search(p, query) for p in spec_comparison_patterns):
             tool_name = "kb_search"
@@ -1348,7 +1393,7 @@ def _tool_execution_impl(state: AgentState) -> Dict[str, Any]:
                     product_names = [item.get("name", "") for item in result.get("data", []) if item.get("name")][:6]
 
                     # 优化（原方案 1/2/3 逐商品 hybrid_retrieve 最多 13 次向量检索）：
-                    # 改为一次全量拉取 ChromaDB + 按商品名分组打分，0 次向量搜索。
+                    # 改为一次全量拉取知识库文档 + 按商品名分组打分，0 次向量搜索。
                     # 打分关键词：优先用问题中提取的规格属性（如"充电功率 有线快充"），
                     # 其次用问题命中的 spec_keywords，都没有则用通用充电词表兜底。
                     spec_attrs = _extract_spec_attrs(query_text)
@@ -1398,8 +1443,13 @@ def _evidence_keys(tool_result: dict) -> List[str]:
 
     def normalize(value, root=False):
         if isinstance(value, dict):
+            # 来源条目里的 id 是展示序号（随召回顺序变化），不是证据内容；
+            # 商品数据的 id 是 SPU 主键，仍保留在指纹里。
+            is_source = "content" in value and ("doc_name" in value or "chunk_index" in value)
             return {k: normalize(v) for k, v in value.items()
-                    if k != "score" and not (root and k in ("query", "message"))}
+                    if k != "score"
+                    and not (root and k in ("query", "message"))
+                    and not (is_source and k == "id")}
         if isinstance(value, list):
             items = [normalize(item) for item in value]
             return sorted(items, key=lambda item: json.dumps(
@@ -1433,6 +1483,17 @@ def _extract_product_ids(tool_result: dict) -> List[int]:
     except Exception:
         pass
     return list(set(ids)) if ids else None
+
+
+def _has_usable_evidence(tool_name: Optional[str], tool_result: Any) -> bool:
+    """回答缓存是否具备可复用证据：空搜索结果不读也不写，避免负向缓存。"""
+    if not isinstance(tool_result, dict):
+        return True
+    if tool_name == "kb_search":
+        return bool(tool_result.get("sources"))
+    if tool_name == "product_search":
+        return bool(tool_result.get("data"))
+    return True
 
 
 def generate_answer_node(state: AgentState) -> Dict[str, Any]:
@@ -1491,6 +1552,8 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
         json.dumps(tool_result, sort_keys=True, ensure_ascii=False, default=str).encode()
     ).hexdigest()
     evidence_keys = _evidence_keys(tool_result)
+    # 空搜索结果没有可复用证据：不读答案层缓存，避免命中历史“查无结果”的负向回答
+    has_evidence = _has_usable_evidence(state.get("current_tool"), tool_result)
     cached = get_cache_sync(
         query=query,
         model=settings.LLM_MODEL_NAME,
@@ -1499,7 +1562,7 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
         context_hash=context_hash,
         cache_type="answer",
         context_keys=evidence_keys,
-    )
+    ) if has_evidence else None
     if cached:
         logger.info(f"[Agent] cache HIT  query={query[:30]}...  intent={intent}")
         return {
@@ -1520,7 +1583,14 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
         sys_msg = SystemMessage(content=AGENT_SYSTEM_PROMPT)
         # 根据不同意图定制回答提示
         extra_hints = ""
-        if intent == "product_search":
+        if intent == "product_consult":
+            extra_hints = (
+                "- 当问题问「某款产品是否支持某功能 / 某款是哪款」时，必须先在工具结果中定位该产品名称的所有片段，"
+                "逐项核对规格、续航、连接等章节；只要任一片段明确写了该功能或数值，就必须据此回答，"
+                "**禁止**在来源已包含该参数时回答「资料中没有 / 无法确认」。\n"
+                "- 只有所有包含该产品名称的片段都没有该属性时，才可以写「暂无 / 无法确认」，并简要说明已核对的范围。\n"
+            )
+        elif intent == "product_search":
             extra_hints = (
                 "- 如果工具结果中包含「知识库中相关商品的规格参数」，务必结合这些数据回答比较/筛选/推荐类问题\n"
                 "- 比较时用表格或列表展示各款商品的关键差异，重点突出用户关心的维度\n"
@@ -1602,13 +1672,10 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
             suggestions = gen_suggestions_sync(query, full_answer, intent)
 
             # === 异步写入缓存 ===
-            # 防缓存污染：kb_search「成功但 0 条 sources」的空结果不写缓存。
+            # 防缓存污染：kb_search 空 sources、product_search 空 data 都不写。
             # 空结果上下文的答案（如"没查到 XX"）一旦入缓存，后续同问即使
             # 检索已恢复也会被 best_score=1.0 命中，持续返回过期错误答案。
-            allow_cache = True
-            if (state.get("current_tool") == "kb_search"
-                    and not tool_result.get("sources")):
-                allow_cache = False
+            allow_cache = has_evidence
             if allow_cache:
                 try:
                     # 提取商品 ID
@@ -1711,18 +1778,46 @@ _KB_CTX_MAX_PER_DOC = 2    # 每个商品最多保留的 chunk 条数
 _KB_CTX_MAX_CHARS = 500    # 每条 content 最多保留的字符数
 
 
-def _trim_kb_sources(sources: list) -> list:
-    """精简知识库来源：相关度降序、每商品限量、单条截断，控制答案 LLM 的上下文体积。"""
+def _trim_kb_sources(sources: list, product_names: list | None = None) -> list:
+    """精简知识库来源：相关度降序、每商品限量、单条截断，控制答案 LLM 的上下文体积。
+
+    如果工具返回了 product_names，先保证每个商品至少有一条来源进入上下文。
+    否则高相关度的热门机型可能挤掉用户真正问的那款（C03：Flip 的充电片段排在第 11 位，
+    原来 top10 截断会把它丢掉，导致模型回答“资料里没有”）。
+    """
+    ordered = sorted(sources, key=lambda x: x.get("score", 0), reverse=True)
+    picked: list = []
+    picked_ids: set = set()
     seen: dict = {}
-    picked = []
-    for src in sorted(sources, key=lambda x: x.get("score", 0), reverse=True):
+
+    def add(src) -> bool:
+        if id(src) in picked_ids or len(picked) >= _KB_CTX_MAX_SOURCES:
+            return False
         doc = src.get("doc_name", "") or "未知"
         if seen.get(doc, 0) >= _KB_CTX_MAX_PER_DOC:
-            continue
+            return False
         seen[doc] = seen.get(doc, 0) + 1
+        picked_ids.add(id(src))
         picked.append(src)
+        return True
+
+    if product_names:
+        for name in product_names:
+            for src in ordered:
+                if id(src) in picked_ids:
+                    continue
+                doc = src.get("doc_name", "") or "未知"
+                if doc == name or name in doc or doc in name:
+                    add(src)
+                    break
+            if len(picked) >= _KB_CTX_MAX_SOURCES:
+                break
+
+    for src in ordered:
         if len(picked) >= _KB_CTX_MAX_SOURCES:
             break
+        add(src)
+
     trimmed = []
     for src in picked:
         content = src.get("content", "")
@@ -1757,7 +1852,7 @@ def _build_tool_context(tool_result: Any, intent: str) -> str:
                 pn = tool_result.get("product_names", [])
                 lines.append(f"**知识库中该品类共有 {pc} 款产品：** {', '.join(pn[:20])}")
                 lines.append("")
-            for src in _trim_kb_sources(sources):
+            for src in _trim_kb_sources(sources, tool_result.get("product_names") or []):
                 lines.append(f"--- 来源: {src.get('doc_name', '未知')}  相关度: {src.get('score', 0):.3f} ---")
                 lines.append(src.get("content", ""))
             return "\n\n".join(lines)

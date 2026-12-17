@@ -54,10 +54,10 @@ function Stop-ProcessByPort {
 }
 
 function Test-Port {
-    param([int]$Port)
+    param([string]$Address = "127.0.0.1", [int]$Port)
     try {
         $tcp = New-Object System.Net.Sockets.TCPClient
-        $tcp.Connect("127.0.0.1", $Port)
+        $tcp.Connect($Address, $Port)
         $tcp.Close()
         return $true
     } catch {
@@ -81,17 +81,47 @@ function Wait-ForPort {
 }
 
 # ---------- 閰嶇疆涓€鑷存€ф牎楠?----------
-function Get-YamlValue {
-    param([string]$Path, [string]$Key)
+function Strip-InlineComment {
+    param([string]$Line)
+    $inSingle = $false
+    $inDouble = $false
+    for ($i = 0; $i -lt $Line.Length; $i++) {
+        $c = $Line[$i]
+        if ($c -eq "'" -and -not $inDouble) { $inSingle = -not $inSingle; continue }
+        if ($c -eq '"' -and -not $inSingle) { $inDouble = -not $inDouble; continue }
+        if ($c -eq '#' -and -not $inSingle -and -not $inDouble) {
+            if ($i -eq 0 -or [char]::IsWhiteSpace($Line[$i - 1])) {
+                return $Line.Substring(0, $i).TrimEnd()
+            }
+        }
+    }
+    return $Line
+}
+
+function Get-YamlPathValue {
+    param([string]$Path, [string]$KeyPath)
     if (-not (Test-Path $Path)) { return $null }
-    $lines = Get-Content $Path
-    # 支持点号路径，如 stellar.jwt.admin-secret-key 只匹配最后一级 key
-    $leafKey = $Key.Split('.')[-1]
-    $regex = "^\s*$([regex]::Escape($leafKey))\s*[:=]\s*(.+?)\s*$"
-    foreach ($line in $lines) {
-        if ($line -match $regex) {
-            $val = $Matches[1] -replace '^["'']' -replace '["'']$'
-            return $val
+    $stack = New-Object System.Collections.ArrayList
+    foreach ($raw in Get-Content -LiteralPath $Path -Encoding UTF8) {
+        $line = Strip-InlineComment $raw
+        if ($line.Trim() -eq '' -or $line -match '^\s*#') { continue }
+        $m = [regex]::Match($line, '^(\s*)([^:]+):\s*(.*)$')
+        if (-not $m.Success) { continue }
+        $indent = $m.Groups[1].Value.Length
+        $key = $m.Groups[2].Value.Trim()
+        $value = $m.Groups[3].Value.Trim()
+        # 按真实缩进维护父级栈（不假设 2 空格）；文件必须按 UTF-8 读取，否则中文注释会吞行
+        while ($stack.Count -gt 0 -and $indent -le $stack[$stack.Count - 1].Indent) {
+            $stack.RemoveAt($stack.Count - 1)
+        }
+        $parents = @($stack | ForEach-Object { $_.Key })
+        $candidate = (@($parents) + $key) -join '.'
+        if ($value -ne '') {
+            if ($candidate -eq $KeyPath) {
+                return ($value -replace '^["'']', '' -replace '["'']$', '')
+            }
+        } else {
+            $stack.Add([pscustomobject]@{ Indent = $indent; Key = $key }) | Out-Null
         }
     }
     return $null
@@ -100,11 +130,11 @@ function Get-YamlValue {
 function Get-DotEnvValue {
     param([string]$Path, [string]$Key)
     if (-not (Test-Path $Path)) { return $null }
-    $lines = Get-Content $Path
+    $lines = Get-Content -LiteralPath $Path -Encoding UTF8
     $regex = "^\s*$([regex]::Escape($Key))\s*=\s*(.+?)\s*$"
     foreach ($line in $lines) {
         if ($line -match $regex) {
-            $val = $Matches[1] -replace '^["'']' -replace '["'']$'
+            $val = Strip-InlineComment $Matches[1] -replace '^["'']', '' -replace '["'']$', ''
             return $val
         }
     }
@@ -129,9 +159,9 @@ function Test-ConfigConsistency {
     }
 
     # 璇诲彇鍏抽敭瀵嗛挜
-    $javaAdminKey = Get-YamlValue $javaConfig "stellar.jwt.admin-secret-key"
-    $javaUserKey  = Get-YamlValue $javaConfig "stellar.jwt.user-secret-key"
-    $javaSyncSec  = Get-YamlValue $javaConfig "stellar.rag.internal-sync-secret"
+    $javaAdminKey = Get-YamlPathValue $javaConfig "stellar.jwt.admin-secret-key"
+    $javaUserKey  = Get-YamlPathValue $javaConfig "stellar.jwt.user-secret-key"
+    $javaSyncSec  = Get-YamlPathValue $javaConfig "stellar.rag.internal-sync-secret"
     $ragAdminKey  = Get-DotEnvValue $ragEnv "STELLAR_ADMIN_SECRET_KEY"
     $ragUserKey   = Get-DotEnvValue $ragEnv "STELLAR_USER_SECRET_KEY"
     $ragSyncSec   = Get-DotEnvValue $ragEnv "STELLAR_RAG_INTERNAL_SYNC_SECRET"
@@ -180,21 +210,19 @@ function Test-DependencyServices {
     $mysqlHost = "127.0.0.1"
     $mysqlPort = 3306
     $redisHost = "127.0.0.1"
-    $redisPort = 6379
+    $redisPort = 6380
 
-    $dbUrl = Get-YamlValue $javaConfig "spring.datasource.url"
-    if ($dbUrl -match 'jdbc:mysql://([^:/]+)(?::(\d+))?') {
-        $mysqlHost = $Matches[1]
-        if ($Matches[2]) { $mysqlPort = [int]$Matches[2] }
-    }
-
-    $redisHostVal = Get-YamlValue $javaConfig "spring.redis.host"
-    $redisPortVal = Get-YamlValue $javaConfig "spring.redis.port"
+    $mysqlHostVal = Get-YamlPathValue $javaConfig "stellar.datasource.host"
+    $mysqlPortVal = Get-YamlPathValue $javaConfig "stellar.datasource.port"
+    $redisHostVal = Get-YamlPathValue $javaConfig "stellar.redis.host"
+    $redisPortVal = Get-YamlPathValue $javaConfig "stellar.redis.port"
+    if ($mysqlHostVal) { $mysqlHost = $mysqlHostVal }
+    if ($mysqlPortVal) { $mysqlPort = [int]$mysqlPortVal }
     if ($redisHostVal) { $redisHost = $redisHostVal }
     if ($redisPortVal) { $redisPort = [int]$redisPortVal }
 
     Write-Info "Checking MySQL at ${mysqlHost}:${mysqlPort}..."
-    if (-not (Test-Port -Port $mysqlPort)) {
+    if (-not (Test-Port -Address $mysqlHost -Port $mysqlPort)) {
         Write-Err "MySQL is not reachable at ${mysqlHost}:${mysqlPort}"
         Write-Err "Please start MySQL and create database 'stellar_mall' before running this script."
         exit 1
@@ -202,7 +230,7 @@ function Test-DependencyServices {
     Write-Ok "MySQL is reachable"
 
     Write-Info "Checking Redis at ${redisHost}:${redisPort}..."
-    if (-not (Test-Port -Port $redisPort)) {
+    if (-not (Test-Port -Address $redisHost -Port $redisPort)) {
         Write-Warn "Redis is not reachable at ${redisHost}:${redisPort}"
         Write-Warn "Java backend will auto-degrade to local cache, but RAG/session features may be limited."
     } else {
@@ -269,7 +297,14 @@ try {
             -ArgumentList "-NoExit", "-Command", $ragCmd `
             -WindowStyle Minimized -PassThru
 
-        Wait-ForPort -Port $RAG_PORT -Name "RAG Backend" -MaxSeconds 60 | Out-Null
+        if (-not (Wait-ForPort -Port $RAG_PORT -Name "RAG Backend" -MaxSeconds 60)) {
+            Write-Err "RAG backend startup timeout, check the RAG PowerShell window for errors"
+            if ($backendProc) { Stop-Process -Id $backendProc.Id -Force -ErrorAction SilentlyContinue }
+            if ($ragProc)     { Stop-Process -Id $ragProc.Id -Force -ErrorAction SilentlyContinue }
+            Stop-ProcessByPort -Port $BACKEND_PORT -AllowedPatterns @("java", "maven", "mvnw")
+            Stop-ProcessByPort -Port $RAG_PORT -AllowedPatterns @("python", "uvicorn")
+            exit 1
+        }
         Write-Ok "RAG Backend: http://localhost:$RAG_PORT"
         Write-Ok "Docs: http://localhost:$RAG_PORT/docs"
     } else {
@@ -285,6 +320,10 @@ try {
 
     if (-not (Wait-ForPort -Port $FRONTEND_PORT -Name "Frontend" -MaxSeconds 60)) {
         Write-Err "Frontend startup timeout, check the frontend PowerShell window for errors"
+        if ($backendProc) { Stop-Process -Id $backendProc.Id -Force -ErrorAction SilentlyContinue }
+        if ($ragProc)     { Stop-Process -Id $ragProc.Id -Force -ErrorAction SilentlyContinue }
+        Stop-ProcessByPort -Port $BACKEND_PORT -AllowedPatterns @("java", "maven", "mvnw")
+        Stop-ProcessByPort -Port $RAG_PORT -AllowedPatterns @("python", "uvicorn")
         exit 1
     }
 

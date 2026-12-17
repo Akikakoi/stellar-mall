@@ -69,6 +69,8 @@ public class OrderServiceImpl implements OrderService {
     private final PointsService pointsService;
     /** 积分跟随主流程的静默操作统一收口（失败吞掉 + [POINTS_LOSS] 告警日志）。 */
     private final com.stellar.service.PointsFacade pointsFacade;
+    /** 销量副作用统一收口（台账幂等 + 失败入补偿任务）。 */
+    private final com.stellar.service.SalesFacade salesFacade;
     /** 过期订单逐笔取消（独立 REQUIRES_NEW 事务），避免批量取消中一笔失败影响其他笔。 */
     private final OrderCancelService orderCancelService;
     /** 下单后登记超时取消的延迟任务（事件驱动链路，开关见 stellar.order.expire.enabled）。 */
@@ -125,8 +127,12 @@ public class OrderServiceImpl implements OrderService {
     @CacheEvict(cacheNames = "spu:detail", allEntries = true)
     public MallOrder submitDirect(Long userId, OrderSubmitDTO dto) {
         Long uid = userId != null ? userId : 0L;
+        // 显式守卫：与 validateSubmitDto 对 null 的报错保持一致，同时让静态分析确认后续解引用安全
+        if (dto == null) {
+            throw new BaseException(MessageConstant.ADDRESS_BOOK_IS_NULL);
+        }
         log.info("[OrderServiceImpl] submitDirect, userId={}, dto={}, items={}",
-                userId, dto, dto != null ? dto.getItems() : null);
+                userId, dto, dto.getItems());
         validateSubmitDto(dto);
         if (dto.getItems() == null || dto.getItems().isEmpty()) {
             log.warn("[OrderServiceImpl] items is null or empty");
@@ -422,12 +428,7 @@ public class OrderServiceImpl implements OrderService {
                 }
             } catch (Exception e) {
                 if (frozen > 0) {
-                    try {
-                        pointsService.unfreezePointsForOrder(uid, order.getId());
-                    } catch (Exception unfreezeError) {
-                        log.error("[POINTS_LOSS] 积分冻结后订单写入失败，立即解冻失败: userId={}, orderId={}",
-                                uid, order.getId(), unfreezeError);
-                    }
+                    pointsFacade.unfreezeForOrderQuietly(uid, order.getId());
                     pointsDeducted = 0;
                     pointsAmount = BigDecimal.ZERO;
                     order.setPayAmount(payAmountBeforePoints);
@@ -508,7 +509,7 @@ public class OrderServiceImpl implements OrderService {
             }
         }
         // 累加商品销量
-        incrSaleCountForOrder(orderId);
+        salesFacade.incrementForOrderQuietly(orderId);
         // 积分抵扣：将冻结的积分转为实际消费
         pointsFacade.consumeFrozenForOrderQuietly(userId, orderId);
         // 下单奖励积分（不影响支付主流程）
@@ -529,29 +530,9 @@ public class OrderServiceImpl implements OrderService {
                 if (status != TransactionSynchronization.STATUS_ROLLED_BACK) {
                     return;
                 }
-                try {
-                    pointsService.unfreezePointsForOrder(userId, orderId);
-                } catch (Exception e) {
-                    log.error("[POINTS_LOSS] 下单回滚后解冻积分失败: userId={}, orderId={}", userId, orderId, e);
-                }
+                pointsFacade.unfreezeAfterRollbackQuietly(userId, orderId);
             }
         });
-    }
-
-    /** 支付后累加订单中各 SPU 的销量。 */
-    private void incrSaleCountForOrder(Long orderId) {
-        try {
-            List<MallOrderItem> items = mallOrderItemMapper.listByOrderId(orderId);
-            if (items != null) {
-                for (MallOrderItem item : items) {
-                    if (item.getSpuId() != null && item.getQty() != null && item.getQty() > 0) {
-                        spuMapper.incrSaleCount(item.getSpuId(), item.getQty());
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.error("[SALES_LOSS] 销量累加失败（支付不受影响）: orderId={}", orderId, e);
-        }
     }
 
     // -------- 取消订单（逐条 rollback 库存）。仅 PENDING 待付款可取消；PAID 退款需走售后审批单独流程 --------
@@ -1032,7 +1013,7 @@ public class OrderServiceImpl implements OrderService {
             log.info("[OrderService] 订单 {} SKU {} 为仅退款，跳过库存回滚", orderId, skuId);
         }
         // 退款成功即回减销量，避免 BI 销量只增不减
-        decrSaleCountForRefund(orderId, skuId);
+        salesFacade.decrementForRefundQuietly(orderId, skuId);
 
         // 判断订单所有商品是否都已退款 → 是则标记整单已退款，否则标记部分退款
         List<MallOrderItem> items = mallOrderItemMapper.listByOrderId(orderId);
@@ -1067,28 +1048,6 @@ public class OrderServiceImpl implements OrderService {
                         it.getQty() == null ? 0 : it.getQty(), orderNo);
                 return;
             }
-        }
-    }
-
-    /**
-     * 退款回减销量：按订单明细定位 SPU，扣减本次退款 SKU 的数量。
-     * 销量是派生指标，失败只记 [SALES_LOSS] 告警，不阻断退款主流程。
-     */
-    private void decrSaleCountForRefund(Long orderId, Long skuId) {
-        if (skuId == null) return;
-        try {
-            List<MallOrderItem> items = mallOrderItemMapper.listByOrderId(orderId);
-            if (items == null) return;
-            for (MallOrderItem it : items) {
-                if (skuId.equals(it.getSkuId()) && it.getSpuId() != null
-                        && it.getQty() != null && it.getQty() > 0) {
-                    spuMapper.decrSaleCount(it.getSpuId(), it.getQty());
-                    return;
-                }
-            }
-        } catch (Exception e) {
-            log.error("[SALES_LOSS] 退款销量回减失败（退款主流程不受影响）: orderId={}, skuId={}",
-                    orderId, skuId, e);
         }
     }
 

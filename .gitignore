@@ -102,13 +102,25 @@ rag-backend/.env
 rag-backend/.env.*
 !rag-backend/.env.example
 
-# ---------- RAG 消融 / 健全性实验产物（仅本地保留，不入库）----------
-# 实验报告、结果 JSON、原始 trace、归档脚本仅供本地复盘，版本库只保留商城运行代码。
-# 如需再次跑实验，脚本与数据均在本地对应目录，可直接复用。
-rag-backend/scripts/ablation/
+# ---------- RAG 消融 / 健全性实验产物 ----------
+# 报告与精简结果 JSON 已入库（论文证据，thesis_report.py 依赖它们）；
+# 原始 trace（_raw/）与带时间戳的重跑结果不入库。
+rag-backend/scripts/ablation/_raw/
+# 仅忽略“8 位日期_6 位时间”与“8 位日期T6 位时间”重跑产物；v2/v3 等归档证据必须保留
+rag-backend/scripts/ablation/results_*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]*.json
+rag-backend/scripts/ablation/results_*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]*.json
+rag-backend/scripts/ablation_archive_20261107/results_*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]*.json
+rag-backend/scripts/ablation_archive_20261107/results_*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]*.json
+# 中期实验（L2 证据指纹 / 写闸门），未进入论文正文引用，暂不入库
 rag-backend/scripts/ablation_20261116/
-rag-backend/scripts/ablation_archive_20261107/
-rag-backend/scripts/health/
+
+# ---------- 测试与构建缓存 ----------
+.pytest_cache/
+**/.pytest_cache/
+coverage/
+.coverage
+test-results/
+playwright-report/
 
 # ---------- Agent 本地通行证 & 临时产物（trae / pre-commit 检查目录）----------
 .trae/
@@ -116,6 +128,11 @@ rag-backend/scripts/health/
 # ---------- 本地文档 ----------
 Stellar_Mall_AI_面试题.pdf
 Stellar_Mall_AI_面试题_追问篇.pdf
+
+# ---------- 毕业论文（个人材料，不入库）----------
+docs/thesis/
+rag-backend/requirements-thesis.txt
+rag-backend/scripts/thesis_report.py
 
 # ---------- WorkBuddy 项目数据 ----------
 .workbuddy/
@@ -139,3 +156,6 @@ backups/
 # ---------- Playwright 运行产物（失败截图/trace/报告，勿提交）----------
 frontend/test-results/
 frontend/playwright-report/
+
+# Windows 保留名误生成文件（Win32 无法删除）
+/nul

@@ -19,6 +19,7 @@ Markdown 规格文档，通过管理端上传接口写入知识库（自动向�
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -30,8 +31,14 @@ import pymysql  # noqa: E402
 import requests  # noqa: E402
 
 BASE = "http://127.0.0.1:8000/api"
-DB = dict(host="127.0.0.1", port=3306, user="stellar", password="123456",
-          database="stellar_mall", charset="utf8mb4")
+DB = dict(
+    host=os.environ.get("DB_HOST", "127.0.0.1"),
+    port=int(os.environ.get("DB_PORT", "3306")),
+    user=os.environ.get("DB_USER", "stellar"),
+    password=os.environ.get("DB_PASSWORD", ""),
+    database=os.environ.get("DB_NAME", "stellar_mall"),
+    charset="utf8mb4",
+)
 
 
 # ---------------------------------------------------------------- 缺失清单

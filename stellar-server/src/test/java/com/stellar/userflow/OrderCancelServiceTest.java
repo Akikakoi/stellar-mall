@@ -6,7 +6,7 @@ import com.stellar.enumeration.OrderStatus;
 import com.stellar.mapper.MallOrderItemMapper;
 import com.stellar.mapper.MallOrderMapper;
 import com.stellar.service.CouponService;
-import com.stellar.service.PointsService;
+import com.stellar.service.PointsFacade;
 import com.stellar.service.SkuStockService;
 import com.stellar.service.impl.OrderCancelServiceImpl;
 import org.junit.jupiter.api.DisplayName;
@@ -38,7 +38,7 @@ class OrderCancelServiceTest {
     @Mock private MallOrderItemMapper mallOrderItemMapper;
     @Mock private SkuStockService skuStockService;
     @Mock private CouponService couponService;
-    @Mock private PointsService pointsService;
+    @Mock private PointsFacade pointsFacade;
 
     @InjectMocks
     private OrderCancelServiceImpl orderCancelService;
@@ -68,7 +68,7 @@ class OrderCancelServiceTest {
 
         assertTrue(ok);
         verify(skuStockService).rollback(eq(10L), eq(2), any());
-        verify(pointsService).unfreezePointsForOrder(USER_ID, ORDER_ID);
+        verify(pointsFacade).unfreezeForOrderQuietly(USER_ID, ORDER_ID);
         verify(couponService).returnCouponByOrderId(ORDER_ID);
     }
 
@@ -110,7 +110,7 @@ class OrderCancelServiceTest {
         verify(mallOrderMapper).casUpdateStatus(ORDER_ID,
                 OrderStatus.PENDING.getBackendValue(), OrderStatus.CANCELLED.getBackendValue());
         // 异常后解冻积分/退券不再执行
-        verify(pointsService, never()).unfreezePointsForOrder(anyLong(), anyLong());
+        verify(pointsFacade, never()).unfreezeForOrderQuietly(anyLong(), anyLong());
         verify(couponService, never()).returnCouponByOrderId(anyLong());
     }
 }

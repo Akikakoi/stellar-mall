@@ -50,6 +50,12 @@ public class RagSyncOutbox implements Serializable {
     /** 最后一次失败的异常信息。 */
     private String lastErrorMsg;
 
+    /** 处理租约到期时间：非空且晚于当前时间表示正被某个 worker 处理。 */
+    private LocalDateTime lockedUntil;
+
+    /** 下次可处理时间：失败退避后延迟调度，NULL 表示立即可处理。 */
+    private LocalDateTime nextRetryTime;
+
     /** 请求体 JSON（脱敏后存，便于手动重放 / 排查）。 */
     private String payloadJson;
 

@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
-from passlib.context import CryptContext
+
 import jwt
+from passlib.context import CryptContext
 
 from app.config import settings
 
@@ -69,7 +70,9 @@ def _decode_with_secret(token: str, secret: str, algorithms: Optional[list] = No
             token,
             secret,
             algorithms=algs,
-            options={"require": []},  # exp 可选，缺失也不报错；如果有 exp 仍会自动校验过期
+            # 强制要求 exp：所有签发方（RAG 自签 / Mall JJWT）都写入过期时间，
+            # 缺失 exp 的 token 一律视为非法，避免出现永不过期 token
+            options={"require": ["exp"]},
         )
     except jwt.ExpiredSignatureError:
         # 明确过期也视为失败——统一返回 None，由上层决定如何提示

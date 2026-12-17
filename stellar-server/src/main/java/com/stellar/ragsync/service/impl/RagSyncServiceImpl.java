@@ -29,6 +29,10 @@ import java.util.Map;
 public class RagSyncServiceImpl implements RagSyncService {
 
     private static final ObjectMapper MAPPER = new JacksonObjectMapper();
+    /** 单条 outbox 处理租约时长（分钟）：进程崩溃后租约到期可被其他轮次回收。 */
+    private static final long LEASE_MINUTES = 5L;
+    private static final long BACKOFF_BASE_SECONDS = 30L;
+    private static final long BACKOFF_MAX_SECONDS = 3600L;
 
     private final RagSyncOutboxMapper outboxMapper;
     private final RagSyncClient ragSyncClient;
@@ -59,8 +63,10 @@ public class RagSyncServiceImpl implements RagSyncService {
     public Long enqueueDocSync(String docId, String docType, String title,
                                String contentMd, String opType, int status, String tags) {
         if (docId == null || docId.isEmpty()) throw new IllegalArgumentException("enqueueDocSync docId 为空");
+        // biz_id 列 NOT NULL，而文档 docId 是字符串：用稳定哈希占位，真实 doc_id 仍保存在 payloadJson
+        long syntheticBizId = Math.abs((long) docId.hashCode());
         RagSyncOutbox box = newOutbox(docType == null || docType.isEmpty() ? "DOC" : docType,
-                null, opType == null ? "SAVE" : opType);
+                syntheticBizId, opType == null ? "SAVE" : opType);
         // doc 的 doc_id 是字符串，不是 Long，存进 payloadJson
         Map<String, Object> snap = new HashMap<>();
         snap.put("doc_id", docId);
@@ -94,6 +100,8 @@ public class RagSyncServiceImpl implements RagSyncService {
         box.setRetryCount(0);
         box.setMaxAttempt(properties.getMaxAttempt() > 0 ? properties.getMaxAttempt() : 3);
         box.setLastErrorMsg("");
+        box.setLockedUntil(null);
+        box.setNextRetryTime(LocalDateTime.now());
         return box;
     }
 
@@ -114,24 +122,37 @@ public class RagSyncServiceImpl implements RagSyncService {
         if (Integer.valueOf(1).equals(box.getSynced()) || Integer.valueOf(1).equals(box.getFailed())) {
             return;
         }
-        int maxAtt = box.getMaxAttempt() == null || box.getMaxAttempt() <= 0
+        int preMaxAtt = box.getMaxAttempt() == null || box.getMaxAttempt() <= 0
                 ? 3 : box.getMaxAttempt();
-        int retryCnt = box.getRetryCount() == null ? 0 : box.getRetryCount();
-        if (retryCnt >= maxAtt) {
-            outboxMapper.markFailedOnce(box.getId(), retryCnt, LocalDateTime.now(),
-                    box.getLastErrorMsg() == null ? "达到上限未再尝试" : box.getLastErrorMsg(), 1);
+        int preRetryCnt = box.getRetryCount() == null ? 0 : box.getRetryCount();
+        if (preRetryCnt >= preMaxAtt) {
+            outboxMapper.markFailedOnce(box.getId(), preRetryCnt, LocalDateTime.now(),
+                    box.getLastErrorMsg() == null ? "达到上限未再尝试" : box.getLastErrorMsg(), 1, null);
             return;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime claimTime = LocalDateTime.now();
+        LocalDateTime lockedUntil = claimTime.plusMinutes(LEASE_MINUTES);
+        if (outboxMapper.claimForProcessing(outboxId, claimTime, lockedUntil) == 0) {
+            log.info("[RagSyncService] outbox 正被其他执行者处理或状态已变更，跳过: outboxId={}", outboxId);
+            return;
+        }
+        RagSyncOutbox fresh = outboxMapper.getById(outboxId);
+        if (fresh == null) return;
+        if (Integer.valueOf(1).equals(fresh.getSynced()) || Integer.valueOf(1).equals(fresh.getFailed())) {
+            return;
+        }
+        int maxAtt = fresh.getMaxAttempt() == null || fresh.getMaxAttempt() <= 0
+                ? 3 : fresh.getMaxAttempt();
+        int retryCnt = fresh.getRetryCount() == null ? 0 : fresh.getRetryCount();
         int newRetry = retryCnt + 1;
         try {
-            String bizType = box.getBizType() == null ? "SPU" : box.getBizType().toUpperCase();
+            String bizType = fresh.getBizType() == null ? "SPU" : fresh.getBizType().toUpperCase();
             switch (bizType) {
                 case "SPU": {
-                    Spu spu = spuService.getById(box.getBizId());
+                    Spu spu = spuService.getById(fresh.getBizId());
                     if (spu == null) {
-                        throw new IllegalStateException("SPU id=" + box.getBizId() + " 不存在，无法同步");
+                        throw new IllegalStateException("SPU id=" + fresh.getBizId() + " 不存在，无法同步");
                     }
                     ragSyncClient.syncSpu(spu);
                     break;
@@ -140,24 +161,35 @@ public class RagSyncServiceImpl implements RagSyncService {
                 case "POLICY":
                 case "COUPON":
                 case "CATEGORY": {
-                    Map<String, Object> payload = buildDocPayload(box);
+                    Map<String, Object> payload = buildDocPayload(fresh);
                     ragSyncClient.syncDoc(payload);
                     break;
                 }
                 default:
-                    throw new IllegalStateException("暂不支持 bizType=" + box.getBizType());
+                    throw new IllegalStateException("暂不支持 bizType=" + fresh.getBizType());
             }
-            outboxMapper.markSynced(box.getId(), newRetry, now);
+            outboxMapper.markSynced(fresh.getId(), newRetry, LocalDateTime.now());
             log.info("[RagSyncService] 同步成功 outboxId={} bizType={} bizId={}",
-                    box.getId(), box.getBizType(), box.getBizId());
+                    fresh.getId(), fresh.getBizType(), fresh.getBizId());
         } catch (Exception e) {
+            LocalDateTime failTime = LocalDateTime.now();
             log.warn("[RagSyncService] 同步失败 outboxId={} 第{}次：{}",
-                    box.getId(), newRetry, e.getMessage());
+                    fresh.getId(), newRetry, e.getMessage());
             int failed = newRetry >= maxAtt ? 1 : 0;
             String err = e.getMessage();
-            if (err != null && err.length() > 1000) err = err.substring(0, 1000);
-            outboxMapper.markFailedOnce(box.getId(), newRetry, now, err, failed);
+            if (err == null || err.isBlank()) {
+                err = e.getClass().getSimpleName();
+            }
+            if (err.length() > 1000) err = err.substring(0, 1000);
+            LocalDateTime nextRetryTime = failed == 1
+                    ? null : failTime.plusSeconds(backoffSeconds(newRetry));
+            outboxMapper.markFailedOnce(fresh.getId(), newRetry, failTime, err, failed, nextRetryTime);
         }
+    }
+
+    private long backoffSeconds(int retryCount) {
+        int exponent = Math.max(0, Math.min(retryCount - 1, 10));
+        return Math.min(BACKOFF_BASE_SECONDS * (1L << exponent), BACKOFF_MAX_SECONDS);
     }
 
     @SuppressWarnings("unchecked")
@@ -182,7 +214,8 @@ public class RagSyncServiceImpl implements RagSyncService {
 
     @Override
     public int processPendingBatch(int limit) {
-        List<RagSyncOutbox> list = outboxMapper.listPending(limit <= 0 ? 100 : limit);
+        List<RagSyncOutbox> list = outboxMapper.listPending(
+                limit <= 0 ? 100 : limit, LocalDateTime.now());
         if (list == null || list.isEmpty()) return 0;
         for (RagSyncOutbox b : list) {
             try {
@@ -217,8 +250,29 @@ public class RagSyncServiceImpl implements RagSyncService {
         if (outboxId == null) return;
         RagSyncOutbox box = outboxMapper.getById(outboxId);
         if (box == null) return;
-        outboxMapper.resetForRetry(outboxId);
+        LocalDateTime now = LocalDateTime.now();
+        if (box.getLockedUntil() != null && box.getLockedUntil().isAfter(now)) {
+            log.info("[RagSyncService] outbox 正在处理租约内，跳过硬重置: outboxId={}, lockedUntil={}",
+                    outboxId, box.getLockedUntil());
+            return;
+        }
+        int rows = outboxMapper.resetForRetry(outboxId, now);
+        if (rows == 0) {
+            log.info("[RagSyncService] outbox 状态已变更或正被处理，跳过重试: outboxId={}", outboxId);
+            return;
+        }
         processPendingOne(outboxId);
+    }
+
+    @Override
+    public int cleanupSynced(int retentionDays) {
+        if (retentionDays <= 0) return 0;
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(retentionDays);
+        int deleted = outboxMapper.deleteSyncedBefore(cutoff);
+        if (deleted > 0) {
+            log.info("[RagSyncService] 已清理 {} 条超过 {} 天保留期的已同步 outbox", deleted, retentionDays);
+        }
+        return deleted;
     }
 
     @Override

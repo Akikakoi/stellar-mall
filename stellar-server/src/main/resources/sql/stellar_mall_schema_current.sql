@@ -470,6 +470,8 @@ CREATE TABLE `stellar_rag_sync_outbox` (
   `max_attempt` int NOT NULL DEFAULT '3' COMMENT '最大尝试次数，默认 3',
   `last_try_time` datetime DEFAULT NULL COMMENT '最后一次尝试时间',
   `last_error_msg` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最后一次失败摘要',
+  `locked_until` datetime DEFAULT NULL COMMENT '处理租约到期时间',
+  `next_retry_time` datetime DEFAULT NULL COMMENT '下次可处理时间（失败退避）',
   `payload_json` mediumtext COLLATE utf8mb4_unicode_ci COMMENT '请求体快照（可空，便于手工重放）',
   `create_time` datetime NOT NULL COMMENT '创建时间',
   `create_user` bigint NOT NULL COMMENT '创建人',
@@ -477,7 +479,8 @@ CREATE TABLE `stellar_rag_sync_outbox` (
   `update_user` bigint NOT NULL COMMENT '更新人',
   PRIMARY KEY (`id`),
   KEY `idx_outbox_status` (`synced`,`failed`,`last_try_time`),
-  KEY `idx_outbox_biz` (`biz_type`,`biz_id`)
+  KEY `idx_outbox_biz` (`biz_type`,`biz_id`),
+  KEY `idx_outbox_due` (`synced`,`failed`,`next_retry_time`,`locked_until`)
 ) ENGINE=InnoDB AUTO_INCREMENT=225 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='RAG同步发件箱（事务性发件箱模式）';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -800,4 +803,37 @@ CREATE TABLE `stellar_wallet_transaction` (
   KEY `idx_wtx_biz` (`biz_type`,`biz_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=43 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='閽卞寘浜ゆ槗娴佹按';
 /*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `stellar_consistency_task` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `task_type` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '任务类型：POINTS_EARN/POINTS_CONSUME/POINTS_UNFREEZE/POINTS_RECLAIM/POINTS_REFUND/SALES_INCR/SALES_DECR',
+  `biz_key` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '业务幂等键（唯一）',
+  `biz_id` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '业务主键（订单 id 等）',
+  `payload_json` varchar(2000) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '{}' COMMENT '任务参数 JSON',
+  `status` tinyint NOT NULL DEFAULT '0' COMMENT '状态：0 待处理 1 处理中 2 成功 3 人工介入',
+  `retry_count` int NOT NULL DEFAULT '0' COMMENT '已尝试次数',
+  `max_attempt` int NOT NULL DEFAULT '5' COMMENT '最大尝试次数',
+  `next_retry_time` datetime NOT NULL COMMENT '下次可执行时间',
+  `last_try_time` datetime DEFAULT NULL COMMENT '最后一次尝试时间',
+  `last_error_msg` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最后一次失败信息',
+  `create_time` datetime NOT NULL COMMENT '创建时间',
+  `update_time` datetime NOT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_consistency_biz_key` (`biz_key`),
+  KEY `idx_consistency_due` (`status`,`next_retry_time`),
+  KEY `idx_consistency_type_biz` (`task_type`,`biz_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='最终一致性补偿任务表';
+
+CREATE TABLE `stellar_sales_ledger` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `biz_key` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '幂等键',
+  `op_type` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '操作类型：INCR / DECR',
+  `order_id` bigint NOT NULL COMMENT '订单 id',
+  `spu_id` bigint NOT NULL COMMENT 'SPU id',
+  `qty` int NOT NULL COMMENT '变动数量',
+  `create_time` datetime NOT NULL COMMENT '创建时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sales_ledger_biz_key` (`biz_key`),
+  KEY `idx_sales_ledger_order` (`order_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='销量变动幂等台账';
+
 SET FOREIGN_KEY_CHECKS=1;

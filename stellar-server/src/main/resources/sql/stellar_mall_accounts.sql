@@ -1,5 +1,5 @@
 -- =========================================================================
--- 星耀商城 stellar-mall —— MySQL 账号与授权（2 个账号，密码都为 123456）
+-- 星耀商城 stellar-mall —— MySQL 账号与授权（3 个账号，初始密码都为 123456）
 -- 执行顺序：用 root 账号登录后，直接 source 本文件即可
 -- MySQL 版本：5.7+ / 8.x
 -- =========================================================================
@@ -49,17 +49,58 @@ CREATE USER 'stellar_ro'@'127.0.0.1' IDENTIFIED BY '123456';
 GRANT SELECT ON stellar_mall.* TO 'stellar_ro'@'127.0.0.1';
 
 -- -------------------------------------------------------------------------
--- 4. 刷新权限
+-- 4. ChatBI 专用只读账号 stellar_chatbi / 123456 —— 给 Java ChatBI 查数用
+--    只授予 8 张统计白名单表的 SELECT（与 ChatBiServiceImpl.ALLOWED_TABLES 一致），
+--    不授予其余表权限与任何写权限；已有库增量授权可执行 stellar_chatbi_readonly.sql
+--    ⚠️ 生产环境请改成独立强随机密码并通过 CHATBI_DB_* 环境变量注入
+-- -------------------------------------------------------------------------
+DROP USER IF EXISTS 'stellar_chatbi'@'%';
+CREATE USER 'stellar_chatbi'@'%' IDENTIFIED BY '123456';
+GRANT SELECT ON stellar_mall.stellar_mall_order      TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_mall_order_item TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_spu             TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_sku             TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_category        TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_mall_user       TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_after_sale      TO 'stellar_chatbi'@'%';
+GRANT SELECT ON stellar_mall.stellar_coupon          TO 'stellar_chatbi'@'%';
+
+DROP USER IF EXISTS 'stellar_chatbi'@'localhost';
+CREATE USER 'stellar_chatbi'@'localhost' IDENTIFIED BY '123456';
+GRANT SELECT ON stellar_mall.stellar_mall_order      TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_mall_order_item TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_spu             TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_sku             TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_category        TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_mall_user       TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_after_sale      TO 'stellar_chatbi'@'localhost';
+GRANT SELECT ON stellar_mall.stellar_coupon          TO 'stellar_chatbi'@'localhost';
+
+DROP USER IF EXISTS 'stellar_chatbi'@'127.0.0.1';
+CREATE USER 'stellar_chatbi'@'127.0.0.1' IDENTIFIED BY '123456';
+GRANT SELECT ON stellar_mall.stellar_mall_order      TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_mall_order_item TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_spu             TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_sku             TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_category        TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_mall_user       TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_after_sale      TO 'stellar_chatbi'@'127.0.0.1';
+GRANT SELECT ON stellar_mall.stellar_coupon          TO 'stellar_chatbi'@'127.0.0.1';
+
+-- -------------------------------------------------------------------------
+-- 5. 刷新权限
 -- -------------------------------------------------------------------------
 FLUSH PRIVILEGES;
 
 -- =========================================================================
 -- 执行完验证（root 登录后执行）：
---   SELECT user, host FROM mysql.user WHERE user IN ('stellar','stellar_ro');
+--   SELECT user, host FROM mysql.user WHERE user IN ('stellar','stellar_ro','stellar_chatbi');
 --   SHOW GRANTS FOR 'stellar'@'%';
 --   SHOW GRANTS FOR 'stellar_ro'@'%';
+--   SHOW GRANTS FOR 'stellar_chatbi'@'%';
 --
 -- 验证账号登录（系统终端）：
---   mysql -ustellar    -p123456 -D stellar_mall -e "SELECT 1;"
---   mysql -ustellar_ro -p123456 -D stellar_mall -e "SELECT 1;"
+--   mysql -ustellar       -p123456 -D stellar_mall -e "SELECT 1;"
+--   mysql -ustellar_ro    -p123456 -D stellar_mall -e "SELECT 1;"
+--   mysql -ustellar_chatbi -p123456 -D stellar_mall -e "SELECT 1;"
 -- =========================================================================

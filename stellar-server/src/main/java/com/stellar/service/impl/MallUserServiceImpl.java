@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  * 商城用户服务实现。
  * <p>
  * 提供用户登录（密码登录 / 邮箱验证码一键登录）、用户注册、个人信息查询与更新等功能。
- * 新用户首次登录时自动注册。
+ * 密码登录仅认证已注册用户；新用户注册走邮箱验证码注册流程。
  * </p>
  */
 @Slf4j
@@ -59,11 +59,11 @@ public class MallUserServiceImpl implements MallUserService {
     private final NotificationService notificationService;
 
     /**
-     * 用户邮箱 + 密码登录；新用户首次登录时自动注册。
+     * 用户邮箱 + 密码登录；只认证已注册用户，邮箱不存在与密码错误返回同一错误。
      *
      * @param dto 登录参数（邮箱、密码）
      * @return 登录结果（含用户ID和JWT Token）
-     * @throws LoginFailedException 密码错误时抛出
+     * @throws LoginFailedException 邮箱未注册或密码错误时抛出
      * @throws BaseException       账号被禁用时抛出
      */
     @Override
@@ -75,21 +75,16 @@ public class MallUserServiceImpl implements MallUserService {
         loginAttemptService.checkLocked("mall_user", dto.getEmail());
 
         MallUser user = mallUserMapper.getByEmail(dto.getEmail());
+        // 不自动注册：邮箱不存在与密码错误返回同一错误提示
         if (user == null) {
-            user = MallUser.builder()
-                    .email(dto.getEmail())
-                    .nickname(dto.getEmail().substring(0, dto.getEmail().indexOf('@')))
-                    .password(BCrypt.hashpw(dto.getPassword(), BCrypt.gensalt()))
-                    .status(1)
-                    .build();
-            mallUserMapper.insert(user);
-        } else {
-            if (!BCrypt.checkpw(dto.getPassword(), user.getPassword())) {
-                loginAttemptService.recordFailure("mall_user", dto.getEmail());
-                throw new LoginFailedException(MessageConstant.LOGIN_FAILED);
-            }
-            checkAccountStatus(user);
+            loginAttemptService.recordFailure("mall_user", dto.getEmail());
+            throw new LoginFailedException(MessageConstant.LOGIN_FAILED);
         }
+        if (!BCrypt.checkpw(dto.getPassword(), user.getPassword())) {
+            loginAttemptService.recordFailure("mall_user", dto.getEmail());
+            throw new LoginFailedException(MessageConstant.LOGIN_FAILED);
+        }
+        checkAccountStatus(user);
 
         // E2: 登录成功，清零失败计数
         loginAttemptService.clearAttempts("mall_user", dto.getEmail());

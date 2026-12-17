@@ -1,8 +1,10 @@
 """消息模型：会话下的消息，保留引用来源。"""
-from datetime import datetime
-from sqlalchemy import Column, Integer, DateTime, ForeignKey, Text, Enum as SAEnum, JSON
-from sqlalchemy.orm import relationship
 import enum
+from datetime import datetime
+
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, Text
+from sqlalchemy import Enum as SAEnum
+from sqlalchemy.orm import relationship
 
 from app.core.database import Base
 

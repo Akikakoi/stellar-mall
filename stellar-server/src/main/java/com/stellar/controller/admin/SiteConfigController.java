@@ -7,6 +7,7 @@ import com.stellar.result.Result;
 import com.stellar.service.SiteConfigService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -37,7 +38,7 @@ public class SiteConfigController {
     @RequireRole({1, 2})
     @PutMapping("/bg")
     @ApiOperation("保存商城主页背景（bgImage null/空 = 恢复默认）")
-    public Result<String> saveBg(@RequestBody SiteBgDTO dto) {
+    public Result<String> saveBg(@RequestBody @Valid SiteBgDTO dto) {
         siteConfigService.saveBgImage(dto != null ? dto.getBgImage() : null);
         return Result.success();
     }
@@ -52,7 +53,7 @@ public class SiteConfigController {
     @RequireRole({1, 2})
     @PutMapping("/orbit")
     @ApiOperation("保存首屏环绕商品候选池（空列表 = 前台从商品库随机抽取）")
-    public Result<String> saveOrbit(@RequestBody SiteOrbitDTO dto) {
+    public Result<String> saveOrbit(@RequestBody @Valid SiteOrbitDTO dto) {
         siteConfigService.saveHomeOrbitSpuIds(dto != null ? dto.getSpuIds() : null);
         return Result.success();
     }

@@ -489,6 +489,8 @@ CREATE TABLE stellar_rag_sync_outbox (
     max_attempt    INT           NOT NULL DEFAULT 3      COMMENT '最大尝试次数，默认 3',
     last_try_time  DATETIME      DEFAULT NULL            COMMENT '最后一次尝试时间',
     last_error_msg VARCHAR(1000) DEFAULT NULL            COMMENT '最后一次失败摘要',
+    locked_until   DATETIME      DEFAULT NULL            COMMENT '处理租约到期时间',
+    next_retry_time DATETIME     DEFAULT NULL            COMMENT '下次可处理时间（失败退避）',
     payload_json   MEDIUMTEXT    DEFAULT NULL            COMMENT '请求体快照（可空，便于手工重放）',
     create_time    DATETIME      NOT NULL                COMMENT '创建时间',
     create_user    BIGINT        NOT NULL                COMMENT '创建人',
@@ -496,8 +498,50 @@ CREATE TABLE stellar_rag_sync_outbox (
     update_user    BIGINT        NOT NULL                COMMENT '更新人',
     PRIMARY KEY (id),
     KEY idx_outbox_status (synced, failed, last_try_time),
-    KEY idx_outbox_biz (biz_type, biz_id)
+    KEY idx_outbox_biz (biz_type, biz_id),
+    KEY idx_outbox_due (synced, failed, next_retry_time, locked_until)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='RAG同步发件箱（事务性发件箱模式）';
+
+-- ------------------------------------------------------------
+-- 19. 最终一致性补偿任务表（积分/销量等辅助副作用失败后的持久化补偿）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS stellar_consistency_task;
+CREATE TABLE stellar_consistency_task (
+    id              BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_type       VARCHAR(32)   NOT NULL                COMMENT '任务类型：POINTS_EARN/POINTS_CONSUME/POINTS_UNFREEZE/POINTS_RECLAIM/POINTS_REFUND/SALES_INCR/SALES_DECR',
+    biz_key         VARCHAR(128)  NOT NULL                COMMENT '业务幂等键（唯一）',
+    biz_id          VARCHAR(64)   DEFAULT NULL            COMMENT '业务主键（订单 id 等）',
+    payload_json    VARCHAR(2000) NOT NULL DEFAULT '{}'   COMMENT '任务参数 JSON',
+    status          TINYINT       NOT NULL DEFAULT 0      COMMENT '状态：0 待处理 1 处理中 2 成功 3 人工介入',
+    retry_count     INT           NOT NULL DEFAULT 0      COMMENT '已尝试次数',
+    max_attempt     INT           NOT NULL DEFAULT 5      COMMENT '最大尝试次数',
+    next_retry_time DATETIME      NOT NULL                COMMENT '下次可执行时间',
+    last_try_time   DATETIME      DEFAULT NULL            COMMENT '最后一次尝试时间',
+    last_error_msg  VARCHAR(1000) DEFAULT NULL            COMMENT '最后一次失败信息',
+    create_time     DATETIME      NOT NULL                COMMENT '创建时间',
+    update_time     DATETIME      NOT NULL                COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_consistency_biz_key (biz_key),
+    KEY idx_consistency_due (status, next_retry_time),
+    KEY idx_consistency_type_biz (task_type, biz_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='最终一致性补偿任务表';
+
+-- ------------------------------------------------------------
+-- 20. 销量变动幂等台账（补偿重试 exactly-once）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS stellar_sales_ledger;
+CREATE TABLE stellar_sales_ledger (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    biz_key     VARCHAR(128) NOT NULL                COMMENT '幂等键',
+    op_type     VARCHAR(16)  NOT NULL                COMMENT '操作类型：INCR / DECR',
+    order_id    BIGINT       NOT NULL                COMMENT '订单 id',
+    spu_id      BIGINT       NOT NULL                COMMENT 'SPU id',
+    qty         INT          NOT NULL                COMMENT '变动数量',
+    create_time DATETIME     NOT NULL                COMMENT '创建时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_sales_ledger_biz_key (biz_key),
+    KEY idx_sales_ledger_order (order_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='销量变动幂等台账';
 
 
 -- ============================================================

@@ -18,11 +18,18 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.{js,ts}'],
     // CSS 导入不报错
     css: false,
-    // 覆盖率配置（后续开启）
+    // 覆盖率配置：CI 用 npm run test:coverage 执行并在低于阈值时失败
+    // 阈值基线（2026-12 实测）：Stmts/Lines 31.5%、Branch 77.0%、Funcs 70.7%，留少量余量
     coverage: {
       provider: 'v8',
       include: ['src/utils/**', 'src/stores/**', 'src/composables/**'],
-      reporter: ['text', 'lcov']
+      reporter: ['text', 'lcov'],
+      thresholds: {
+        statements: 30,
+        branches: 75,
+        functions: 68,
+        lines: 30
+      }
     }
   }
 })

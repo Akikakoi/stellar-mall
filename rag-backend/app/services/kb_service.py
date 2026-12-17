@@ -1,5 +1,6 @@
 """知识库服务（最小实现：DB层CRUD + 空索引器）。后续由 RAG 模块补齐向量化。"""
 from __future__ import annotations
+
 import re
 import tempfile
 import uuid

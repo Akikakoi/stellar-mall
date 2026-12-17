@@ -1,10 +1,11 @@
-"""简易内存滑动窗口限流器（替代 Redis，单机可用）。"""
+"""滑动窗口限流器（进程内实现，单实例；多实例需网关层限流或改用分布式存储）。"""
 from __future__ import annotations
-import time
+
 import threading
-from collections import defaultdict, deque
+import time
+from collections import deque
 from functools import wraps
-from typing import Callable, Any
+from typing import Any, Callable
 
 from fastapi import Request
 
@@ -12,21 +13,62 @@ from app.core.exceptions import BizError
 
 
 class MemoryRateLimiter:
-    def __init__(self):
-        self._buckets: dict[str, deque] = defaultdict(deque)
+    """进程内滑动窗口限流器。
+
+    除按窗口清理当前 key 的过期时间戳外，还会定期清理长期不活跃的桶并按上限淘汰，
+    避免高基数来源（例如伪造/轮换 IP）导致 ``_buckets`` 无限增长。
+    多进程/多实例部署时各进程独立计数，需在网关层限流或换分布式实现。
+    """
+
+    _PRUNE_EVERY_CALLS = 256
+    _MIN_STALE_SECONDS = 300.0
+
+    def __init__(self, max_buckets: int = 10_000) -> None:
+        self._buckets: dict[str, deque[float]] = {}
+        self._bucket_windows: dict[str, int] = {}
         self._lock = threading.Lock()
+        self._max_buckets = max(1, max_buckets)
+        self._calls = 0
 
     def is_allowed(self, key: str, max_calls: int, window_sec: int = 60) -> bool:
         now = time.time()
         with self._lock:
-            q = self._buckets[key]
+            self._calls += 1
+            if self._calls % self._PRUNE_EVERY_CALLS == 0:
+                self._prune_stale(now)
+            q = self._buckets.get(key)
+            if q is None:
+                q = deque()
+                self._buckets[key] = q
+            self._bucket_windows[key] = window_sec
             # 清理窗口外的旧记录
             while q and q[0] <= now - window_sec:
                 q.popleft()
             if len(q) >= max_calls:
                 return False
             q.append(now)
+            if len(self._buckets) > self._max_buckets:
+                self._prune_stale(now)
             return True
+
+    def _prune_stale(self, now: float) -> None:
+        stale_keys = [
+            key
+            for key, q in self._buckets.items()
+            if not q or now - q[-1] > max(self._MIN_STALE_SECONDS, self._bucket_windows.get(key, 60))
+        ]
+        for key in stale_keys:
+            self._buckets.pop(key, None)
+            self._bucket_windows.pop(key, None)
+        excess = len(self._buckets) - self._max_buckets
+        if excess > 0:
+            oldest = sorted(
+                self._buckets.items(),
+                key=lambda item: item[1][-1] if item[1] else float("-inf"),
+            )
+            for key, _ in oldest[:excess]:
+                self._buckets.pop(key, None)
+                self._bucket_windows.pop(key, None)
 
 
 limiter = MemoryRateLimiter()

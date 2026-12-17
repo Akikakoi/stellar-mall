@@ -1,5 +1,6 @@
 """健全性实验共用工具：自签 JWT、HTTP 探针、docker 容器控制。"""
 import json
+import os
 import socket
 import subprocess
 import time
@@ -75,8 +76,14 @@ def wait_port(port: int, up: bool = True, max_seconds: int = 120) -> bool:
 
 
 def db_query(sql: str):
-    conn = pymysql.connect(host="127.0.0.1", user="stellar", password="123456",
-                           database="stellar_mall", port=3306)
+    conn = pymysql.connect(
+        host=os.environ.get("DB_HOST", "127.0.0.1"),
+        port=int(os.environ.get("DB_PORT", "3306")),
+        user=os.environ.get("DB_USER", "stellar"),
+        password=os.environ.get("DB_PASSWORD", ""),
+        database=os.environ.get("DB_NAME", "stellar_mall"),
+        charset="utf8mb4",
+    )
     try:
         cur = conn.cursor()
         cur.execute(sql)

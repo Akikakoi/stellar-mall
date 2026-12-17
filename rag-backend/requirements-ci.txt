@@ -22,3 +22,7 @@ httpx==0.27.2
 pymysql==1.2.3
 loguru==0.7.2
 pytest==9.0.3
+# 质量门禁工具：lint / 类型检查 / 覆盖率（严格锁版本，mypy 错误数棘轮依赖版本稳定性）
+pytest-cov==7.1.0
+ruff==0.17.6
+mypy==2.4.1

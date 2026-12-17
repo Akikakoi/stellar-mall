@@ -144,6 +144,7 @@ CREATE TABLE stellar_rag_sync_outbox (
     synced TINYINT NOT NULL DEFAULT 0, failed TINYINT NOT NULL DEFAULT 0,
     retry_count INT NOT NULL DEFAULT 0, max_attempt INT NOT NULL DEFAULT 3,
     last_try_time DATETIME, last_error_msg VARCHAR(1000),
+    locked_until DATETIME, next_retry_time DATETIME,
     payload_json CLOB,
     create_time DATETIME NOT NULL, create_user BIGINT NOT NULL,
     update_time DATETIME NOT NULL, update_user BIGINT NOT NULL, PRIMARY KEY (id)
@@ -221,5 +222,55 @@ CREATE TABLE stellar_user_message (
     type VARCHAR(32) NOT NULL, title VARCHAR(200) NOT NULL,
     content VARCHAR(1000) DEFAULT '', ref_id BIGINT DEFAULT NULL,
     is_read TINYINT NOT NULL DEFAULT 0, create_time DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+
+-- ============================================================
+-- 最终一致性补偿任务 / 销量幂等台账 / 积分流水
+-- ============================================================
+DROP TABLE IF EXISTS stellar_consistency_task;
+CREATE TABLE stellar_consistency_task (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    task_type VARCHAR(32) NOT NULL,
+    biz_key VARCHAR(128) NOT NULL,
+    biz_id VARCHAR(64) DEFAULT NULL,
+    payload_json VARCHAR(2000) NOT NULL DEFAULT '{}',
+    status TINYINT NOT NULL DEFAULT 0,
+    retry_count INT NOT NULL DEFAULT 0,
+    max_attempt INT NOT NULL DEFAULT 5,
+    next_retry_time DATETIME NOT NULL,
+    last_try_time DATETIME DEFAULT NULL,
+    last_error_msg VARCHAR(1000) DEFAULT NULL,
+    create_time DATETIME NOT NULL,
+    update_time DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_consistency_biz_key UNIQUE (biz_key)
+);
+
+DROP TABLE IF EXISTS stellar_sales_ledger;
+CREATE TABLE stellar_sales_ledger (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    biz_key VARCHAR(128) NOT NULL,
+    op_type VARCHAR(16) NOT NULL,
+    order_id BIGINT NOT NULL,
+    spu_id BIGINT NOT NULL,
+    qty INT NOT NULL,
+    create_time DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_sales_ledger_biz_key UNIQUE (biz_key)
+);
+
+DROP TABLE IF EXISTS stellar_points_record;
+CREATE TABLE stellar_points_record (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    type TINYINT NOT NULL,
+    points INT NOT NULL,
+    balance_after INT NOT NULL,
+    biz_type VARCHAR(50) NOT NULL,
+    biz_id VARCHAR(100) DEFAULT NULL,
+    description VARCHAR(200) DEFAULT NULL,
+    expired_time DATE DEFAULT NULL,
+    create_time DATETIME NOT NULL,
     PRIMARY KEY (id)
 );

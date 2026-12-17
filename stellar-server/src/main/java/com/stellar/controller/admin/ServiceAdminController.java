@@ -1,11 +1,13 @@
 package com.stellar.controller.admin;
 
 import com.stellar.annotation.RequireRole;
+import com.stellar.dto.ServiceItemSaveDTO;
 import com.stellar.entity.ServiceItem;
 import com.stellar.result.Result;
 import com.stellar.service.ServiceItemService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -39,7 +41,15 @@ public class ServiceAdminController {
     @PostMapping
     @ApiOperation("新增/更新保障服务")
     @RequireRole({1, 2})
-    public Result<Long> save(@RequestBody ServiceItem item) {
+    public Result<Long> save(@RequestBody @Valid ServiceItemSaveDTO dto) {
+        ServiceItem item = ServiceItem.builder()
+                .id(dto.getId())
+                .code(dto.getCode())
+                .title(dto.getTitle())
+                .price(dto.getPrice())
+                .description(dto.getDescription())
+                .status(dto.getStatus())
+                .build();
         return Result.success(serviceItemService.save(item));
     }
 

@@ -3,6 +3,7 @@ package com.stellar.ragsync.scheduler;
 import com.stellar.ragsync.service.RagSyncService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,9 @@ public class RagSyncScheduler {
     private static final int BATCH_SIZE = 30;
 
     private final RagSyncService ragSyncService;
+
+    @Value("${stellar.rag.synced-retention-days:30}")
+    private int syncedRetentionDays = 30;
 
     /**
      * 单机重入保护。
@@ -53,6 +57,22 @@ public class RagSyncScheduler {
             log.error("[RagSyncScheduler] 定时同步异常", e);
         } finally {
             running.set(false);
+        }
+    }
+
+    /**
+     * 每日清理超过保留期的已同步 outbox，防止 outbox 表无限增长。
+     */
+    @Scheduled(cron = "${stellar.rag.synced-cleanup-cron:0 30 3 * * ?}")
+    public void cleanupSyncedOutbox() {
+        try {
+            int deleted = ragSyncService.cleanupSynced(syncedRetentionDays);
+            if (deleted > 0) {
+                log.info("[RagSyncScheduler] 清理已同步 outbox 完成，删除 {} 条（保留 {} 天）",
+                        deleted, syncedRetentionDays);
+            }
+        } catch (Exception e) {
+            log.error("[RagSyncScheduler] 清理已同步 outbox 异常", e);
         }
     }
 }

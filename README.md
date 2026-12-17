@@ -24,14 +24,15 @@
 | 前端 | Vue 3 + Vite + Element Plus + Pinia + ECharts |
 | 数据库 | MySQL 8.0 |
 | 缓存 | Redis 7.2 |
-| 搜索引擎 | Elasticsearch 7.17（IK 分词器，MySQL 降级兜底） |
+| 搜索引擎 | Elasticsearch 8.13.4（IK 分词器，kNN 向量 + 倒排索引；商品搜索有 MySQL 降级，RAG 知识库检索无此降级） |
 | 对象存储 | Aliyun OSS |
-| AI/RAG | FastAPI + LangChain + LangGraph（5 节点状态机 + ReAct Agent）+ ChromaDB + BM25 + BGE Reranker |
-| AI 缓存 | Redis 三层 LLM 缓存（L1 精确 + L2 语义 + L3 模型），布隆过滤 + Single-flight + 异步写 + 本地余弦精排 |
+| AI/RAG | FastAPI + LangChain + LangGraph（5 节点状态机 + ReAct 子图）+ ES 混合检索（BM25 + kNN，RRF 融合）+ BGE Reranker |
+| AI 缓存 | Redis 三层 LLM 缓存（L1 精确 + L2 ES 向量语义 + L3 模型），布隆过滤 + Single-flight + 异步写 + 本地余弦相似度打分 |
+| 模型 | DeepSeek `deepseek-chat` / DashScope `qwen-plus`（可切换）+ `text-embedding-v2`（1536 维） |
 | BI 智能分析 | ChatBI 自然语言查数 + AI 经营日报 |
 | 支付 | 模拟支付（个人学习项目，不接入真实支付渠道；钱包为站内虚拟余额） |
 | 鉴权 | JWT（用户端 + 管理端双密钥） |
-| 基础设施 | Docker Compose（ES + MySQL + Redis） |
+| 基础设施 | Docker Compose（ES + Redis；MySQL 使用本机实例） |
 
 ## 项目结构
 
@@ -43,6 +44,7 @@ stellar-mall/
 ├── frontend/                # Vue 3 前端（商城 + 管理后台）→ [README](frontend/README.md)
 ├── rag-backend/             # RAG 智能问答服务（FastAPI）→ [README](rag-backend/README.md)
 ├── docker/                  # Docker 构建文件
+├── docs/                    # 设计文档、截图、毕业论文材料包（thesis/）
 ├── docker-compose.yml       # 基础设施编排
 └── start-mall.ps1           # Windows 一键启动脚本
 ```
@@ -65,16 +67,16 @@ stellar-mall/
 - 积分管理：365 天过期策略，乐观锁并发控制，完整流水追溯
 
 ### AI 智能问答（RAG + Agent）
-- 基于 LangGraph 的 5 节点确定性状态机（意图识别 → 参数检查/追问 → 工具执行 → 回答生成），16 类意图分类
-- 复合/多意图问题自动降级到 ReAct Agent（Thought → Action → Observation），暴露 10 个安全子集工具（知识库检索、订单/购物车/收藏夹/钱包/评价查询、商品搜索、SKU 解析、改数量、加购物车），写操作带参数来源白名单 + 幂等守卫
+- 基于 LangGraph 的 5 节点确定性状态机（意图识别 → 参数校验 → 缺参追问 → 工具执行 → 回答生成），16 类意图分类
+- 复合/多意图问题自动降级到 ReAct Agent（Thought → Action → Observation），暴露 10 个安全子集工具（知识库检索、订单/购物车/收藏夹/钱包/评价查询、商品搜索、SKU 解析、改数量、加购物车），工具注册表共 15 个（8 只读 / 2 可逆写 / 5 高危写），写操作带参数来源白名单 + 幂等守卫
 - 规格对比/筛选类问题自动路由到知识库，叠加品类 tags 过滤 + 关键词改写，多商品补全规格参数
-- ChromaDB 向量库 + BM25 关键词混合检索 + BGE Reranker 精排
-- 三层 LLM 缓存：L1 Redis 精确匹配 → L2 Chroma 语义匹配（本地余弦精排）→ L3 模型调用；布隆过滤快速布隆判负、Single-flight 防缓存击穿、缓存写入走后台线程池异步落库
+- Elasticsearch 同时承担知识库检索与语义缓存：BM25 + kNN 双路召回，Python 层 RRF(k=60) 融合，BGE Reranker 精排 top-5
+- 三层 LLM 缓存：L1 Redis 精确匹配 → L2 ES 向量语义匹配（余弦相似度打分 + 证据指纹守卫）→ L3 模型调用；布隆过滤快速判负、Single-flight 防缓存击穿、缓存写入走后台线程池异步落库
 - 知识库管理（管理端 CRUD + JWT 鉴权 + 图片/多媒体解析）
-- 防幻觉强约束：答案数字/商品名必须严格对齐工具返回值，缺失数据如实告知
+- 防幻觉约束（提示词级）：答案中的数字/商品名必须以工具返回为唯一来源，缺失数据如实告知；无事后数字核验
 
 ### BI 智能分析
-- ChatBI：管理端自然语言查数，SQL 生成前做列名/敏感字段黑名单校验
+- ChatBI：管理端自然语言查数，Druid AST 白名单校验（仅单条 SELECT、表/列白名单、禁通配列与危险函数）+ 独立只读账号执行（仅 8 张统计表 SELECT 权限）
 - AI 经营日报：自动汇总关键经营指标生成运营日报
 
 ### 管理后台
@@ -94,8 +96,9 @@ stellar-mall/
 ### 前置条件
 
 - JDK 17+
+- Maven 3.9+（或使用仓库 `mvnw.cmd`：它优先用 `.m2` wrapper 缓存，找不到再回退 PATH 上的 `mvn`）
 - Node.js 18+
-- Python 3.10+
+- Python 3.12+（CI 用 3.12，本机开发 3.14）
 - Docker Desktop
 
 ### 1. 启动基础设施
@@ -144,6 +147,7 @@ DB_PASSWORD=... python scripts/check_flyway_baseline.py
 - 数据库连接信息
 - Aliyun OSS AccessKey
 - JWT 签名密钥
+- ChatBI 只读数据源：执行 `stellar-server/src/main/resources/sql/stellar_chatbi_readonly.sql` 创建 `stellar_chatbi` 账号（新库可直接执行 `stellar_mall_accounts.sql`，已包含该账号），并通过 `CHATBI_DB_URL` / `CHATBI_DB_USERNAME` / `CHATBI_DB_PASSWORD`（或 `stellar.chatbi.*`）配置；未配置时开发环境回退主数据源并告警，生产 profile 强制要求配置（缺失启动失败）
 - 支付说明：模拟支付无需商户号、证书或真实支付配置
 
 RAG 后端 `rag-backend/.env`（参考 `.env.example`）：
@@ -151,7 +155,8 @@ RAG 后端 `rag-backend/.env`（参考 `.env.example`）：
 - JWT 密钥（需与后端一致）
 - 内部同步密钥
 
-> JWT 与 RAG 同步密钥生产必须通过环境变量覆盖；仍使用 `CHANGE_ME...`、`<占位符>` 或长度不足会在启动时直接失败（测试通过 `allow-insecure-defaults=true` 显式放行）。
+> **Java 侧**：JWT 与 RAG 同步密钥生产必须通过环境变量覆盖；仍使用 `CHANGE_ME...`、`<占位符>` 或长度不足会在启动时直接失败（测试通过 `allow-insecure-defaults=true` 显式放行）。
+> **RAG 侧**：同名字段只打印 WARNING 并继续启动（`app/config.py` 的弱值检查），没有 fail-fast 与放行开关；上线前需自行保证密钥强度。
 
 ### 4. 一键启动（Windows）
 
@@ -159,15 +164,17 @@ RAG 后端 `rag-backend/.env`（参考 `.env.example`）：
 .\start-mall.ps1
 ```
 
-自动完成依赖安装、配置校验、端口冲突检测，依次启动后端（8082）、RAG 服务（8000）、前端（5173）。
+自动完成配置一致性校验、MySQL/Redis 可达性检查、端口占用清理与 Java 模块依赖安装，并依次启动后端（8082）、RAG 服务（8000）、前端（5173）。前端与 Python 依赖需预先 `npm install` / `pip install -r requirements.txt`。
 
 ### 5. 手动启动
 
-**后端：**
-```bash
+**后端（PowerShell，在仓库根目录执行）：**
+```powershell
+.\mvnw.cmd install -pl stellar-pojo,stellar-common -DskipTests
 cd stellar-server
-../mvnw spring-boot:run
+..\mvnw.cmd spring-boot:run
 ```
+（仓库只提供 Windows 的 `mvnw.cmd`，没有 Unix `mvnw`；Linux/macOS 把 `mvnw.cmd` 换成 `mvn` 即可。）
 
 **RAG 服务：**
 ```bash
@@ -191,6 +198,22 @@ npm run dev
 | http://localhost:5173/admin/login | 管理后台 |
 | http://localhost:8082/doc.html | API 文档（Knife4j） |
 | http://localhost:8000/docs | RAG 服务文档（Swagger） |
+
+## 评测与实验
+
+评测口径、完整数据表、统计区间与复现命令见 [`消融实验报告`](rag-backend/scripts/ablation/消融实验报告.md) 与 [`健全性实验报告`](rag-backend/scripts/health/健全性实验报告.md)，原始明细为同目录下的 `results_*.json`。
+
+| 实验 | 规模 | 主要结论 |
+|------|------|----------|
+| 检索消融 | 40 题 × 4 变体 × 2 轮 | BM25 单路最优（召回 0.816 / nDCG@5 0.567）；RRF 总召回持平但 nDCG 降至 0.522，只在多轮指代上有提升；精排把 nDCG@5 抬到 0.679（相对 RRF +0.156，配对 95% CI +0.058~+0.259；相对 BM25 +0.111，未做配对检验），代价是 CPU 精排 +8.6s |
+| 指代改写 | 10 题多轮 × 3 变体 × 2 轮 | nDCG@5 0.509 → 0.757（人工自包含上界 0.818）；题量不足，区间跨零，不宣称显著 |
+| 三层缓存 | 12 题 × 5 阶段 + 6 条全新 query（66 次）+ 2 个探针，隔离 Redis/ES | L1 精确重放 12/12 命中，平均延迟 8.7s → 3.4s（冷写入基线 8.4s；P95 仍 11.1s，缓存不覆盖工具层）；L2 答案层 0/12 命中（证据指纹 + 0.90 阈值双重拦截），如实记录为负结果 |
+| 意图分类 | 16 类 × 10 条 | 准确率 98.8%，无跨意图误判，2 条滑向 `other`（保守策略），规则快路径覆盖 28/160 |
+| Agent 端到端 | 单轮 8 题 / 多轮 10 题，各 2 变体 × 2 轮 | LLM-as-judge 平均分：多轮改写开启 3.89 vs 关闭 2.50；单轮精排 4.000 vs 4.071（样本内无质量增益） |
+| 故障注入 | 10 个检查点 | 9/10 通过，暴露“Redis 离线时登录 500”并已修复降级 |
+| 安全扫描 | 12 项 | 12/12 通过（JWT 变造、水平越权、限流） |
+
+> 绝对延迟为 2026-11 本机 CPU 环境（BGE reranker 无 GPU）实测，仅作同环境相对比较；样本量小，单项差异 <0.1 指标或 <0.3 分应视为噪声。
 
 ## 测试与 CI
 

@@ -6,11 +6,15 @@ import com.stellar.service.FavoriteService;
 import com.stellar.vo.FavoriteVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * C 端收藏夹 Controller：/user/favorite。
@@ -57,8 +61,13 @@ public class FavoriteController {
 
     @PostMapping("/batch-check")
     @ApiOperation("批量查询收藏状态：传入 spuIds 数组，返回已收藏的 spuId 列表")
-    public Result<List<Long>> batchCheck(@RequestBody Map<String, List<Long>> body) {
-        List<Long> spuIds = body.get("spuIds");
-        return Result.success(favoriteService.listFavoritedSpuIds(BaseContext.getCurrentId(), spuIds));
+    public Result<List<Long>> batchCheck(@RequestBody @Valid BatchCheckRequest body) {
+        return Result.success(favoriteService.listFavoritedSpuIds(BaseContext.getCurrentId(), body.getSpuIds()));
+    }
+
+    @Data
+    public static class BatchCheckRequest {
+        @Size(max = 500, message = "一次最多查询500个商品")
+        private List<@NotNull(message = "商品ID不能为空") @Positive(message = "商品ID必须为正数") Long> spuIds;
     }
 }

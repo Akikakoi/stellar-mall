@@ -1,9 +1,9 @@
 """应用配置，使用 pydantic-settings 从 .env 加载。"""
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List
-from pathlib import Path
 import re
+from pathlib import Path
+from typing import List
 
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 常见弱密钥关键词（不区分大小写）——命中任一值就算弱密钥，必须打 WARNING 日志
 _WEAK_KEY_PATTERNS = [
@@ -22,8 +22,20 @@ _WEAK_KEY_PATTERNS = [
 _WEAK_KEY_MIN_LEN = 24  # 低于这个长度也被认为弱
 
 
-def _validate_secret_key_strength(secret_key: str, source: str = "Settings") -> None:
-    """校验 SECRET_KEY 的强度，弱值打印 WARNING 日志但不抛错（演示项目仍可启动）。
+def _weak_secret_reason(secret_key: str) -> str | None:
+    """返回弱密钥原因；强密钥返回 None。"""
+    if not isinstance(secret_key, str):
+        return f"不是字符串类型（{type(secret_key).__name__}）"
+    if len(secret_key) < _WEAK_KEY_MIN_LEN:
+        return f"长度仅 {len(secret_key)}，建议 >= {_WEAK_KEY_MIN_LEN}"
+    for pat in _WEAK_KEY_PATTERNS:
+        if re.search(pat, secret_key, flags=re.IGNORECASE):
+            return f"命中弱密钥模式 /{pat}/"
+    return None
+
+
+def _validate_secret_key_strength(secret_key: str, source: str = "Settings", strict: bool = False) -> None:
+    """校验 SECRET_KEY 的强度。
 
     判定条件（任一命中即弱）：
       1. 长度 < 24
@@ -31,6 +43,8 @@ def _validate_secret_key_strength(secret_key: str, source: str = "Settings") -> 
 
     :param secret_key: 从配置或环境加载到的 SECRET_KEY 原值
     :param source: 标记来源，方便日志定位（Settings / 手动调用的 TmpSettings 等）
+    :param strict: True 时弱密钥直接抛 RuntimeError（生产环境 fail-fast），
+                   False 时仅打印 WARNING（开发/测试环境保持可启动）
 
     注：这里使用标准库 logging，而不是 loguru，以确保 pytest 的 caplog
         能可靠捕获日志记录（loguru 需要额外的 handler 才能桥接到 logging）。
@@ -39,26 +53,23 @@ def _validate_secret_key_strength(secret_key: str, source: str = "Settings") -> 
 
     _logger = logging.getLogger("app.config")
 
-    if not isinstance(secret_key, str):
-        _logger.warning("[%s] SECRET_KEY 不是字符串类型，实际类型 %s",
-                        source, type(secret_key).__name__)
+    reason = _weak_secret_reason(secret_key)
+    if not reason:
         return
 
-    reason: str | None = None
-    if len(secret_key) < _WEAK_KEY_MIN_LEN:
-        reason = f"长度仅 {len(secret_key)}，建议 >= {_WEAK_KEY_MIN_LEN}"
-    else:
-        for pat in _WEAK_KEY_PATTERNS:
-            if re.search(pat, secret_key, flags=re.IGNORECASE):
-                reason = f"命中弱密钥模式 /{pat}/"
-                break
-    if reason:
-        _logger.warning(
-            "[%s] SECRET_KEY 为弱密钥（%s），"
-            "请立即修改 .env / 环境变量 SECRET_KEY 为一个随机强字符串，"
-            "例如: python -c 'import secrets; print(secrets.token_urlsafe(48))'",
-            source, reason,
+    hint = (
+        "请立即修改 .env / 环境变量为一个随机强字符串，"
+        "例如: python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+    )
+    if strict:
+        raise RuntimeError(
+            f"[{source}] SECRET_KEY 为弱密钥（{reason}），"
+            f"生产环境（APP_ENV=production）禁止使用弱密钥启动；{hint}"
         )
+    _logger.warning(
+        "[%s] SECRET_KEY 为弱密钥（%s），%s",
+        source, reason, hint,
+    )
 
 
 
@@ -68,6 +79,10 @@ class Settings(BaseSettings):
     # 系统
     APP_NAME: str = "电商RAG问答系统"
     APP_ENV: str = "development"
+    # CORS 允许来源（逗号分隔）。开发默认 *（此时不携带 credentials）；生产必须显式白名单
+    CORS_ALLOW_ORIGINS: str = "*"
+    # 仅测试/临时演示用：生产环境默认禁止弱密钥启动，显式 true 可绕过该检查（不建议）
+    ALLOW_INSECURE_SECRETS: bool = False
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8000
     # JWT 签名密钥：必填，无默认值，须在 .env 中设置，缺失将导致启动失败
@@ -78,7 +93,8 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # 数据库（P3-2：SQLite 退役，与会城共用本机 MySQL stellar_mall 库，表名 stellar_rag_ 前缀）
-    DATABASE_URL: str = "mysql+pymysql://stellar:123456@127.0.0.1:3306/stellar_mall?charset=utf8mb4"
+    # 必填：无默认值，须在 .env / 环境变量中设置，避免源码携带默认数据库凭据
+    DATABASE_URL: str
 
     # 通义千问 DashScope（仅用于 Embedding：DeepSeek 不提供 Embedding API）
     DASHSCOPE_API_KEY: str = ""
@@ -151,7 +167,8 @@ class Settings(BaseSettings):
     LLM_CACHE_ENABLED: bool = True
     # L1 Redis 精确缓存
     LLM_CACHE_REDIS_ENABLED: bool = True
-    LLM_CACHE_REDIS_URL: str = "redis://127.0.0.1:6379/11"
+    # 宿主机 6380（docker-compose 映射 6380→容器 6379）；CI 单测不连真实 Redis
+    LLM_CACHE_REDIS_URL: str = "redis://127.0.0.1:6380/11"
     LLM_CACHE_REDIS_TTL_ANSWER: int = 7200       # 答案缓存 TTL（秒）
     LLM_CACHE_REDIS_TTL_INTENT: int = 3600       # 意图缓存 TTL（秒）
     # L2 ES 语义缓存（接口保持同构）
@@ -160,6 +177,9 @@ class Settings(BaseSettings):
     LLM_CACHE_SEMANTIC_TTL_ANSWER: int = 7200     # 答案缓存 TTL（秒）
     LLM_CACHE_SEMANTIC_TTL_INTENT: int = 3600     # 意图缓存 TTL（秒）
     LLM_CACHE_SEMANTIC_RERANK_THRESHOLD: float = 0.90  # 本地余弦相似度命中阈值（中文标点差异大，不宜过高）
+    # 证据集合完全一致、规格签名一致且否定极性一致时的放宽阈值；
+    # 用于接住同义改写的 0.82~0.89 区间，不改变证据不一致候选的行为。
+    LLM_CACHE_SEMANTIC_RERANK_THRESHOLD_EVIDENCE: float = 0.80
     LLM_CACHE_SEMANTIC_K: int = 5                 # 召回候选数
     # 布隆过滤（缓存穿透快速负判定）：命中 L1 前先查布隆，不存在则直接 miss
     # 注：布隆为进程内结构，进程重启后需重新写入才恢复到全量（旧进程写入的 L1 会被跳过一次后自愈）
@@ -202,9 +222,9 @@ class Settings(BaseSettings):
 
     # 3. RAG 只读桥接（给健康检查 + 后续只读业务查询用）
     #    - MALL_BRIDGE_MYSQL_URL：stellar_ro 只读账号 Pymysql URL（没配则 health mall_mysql 显示 not configured）
-    #      例：mysql+pymysql://stellar_ro:123456@127.0.0.1:3306/stellar_mall?charset=utf8mb4
+    #      例：mysql+pymysql://stellar_ro:<SET_VIA_ENV_STELLAR_RO_PASSWORD>@127.0.0.1:3306/stellar_mall?charset=utf8mb4
     #    - MALL_BRIDGE_REDIS_URL：商城 Redis（db=11）URL，没配则 health mall_redis 显示 not configured
-    #      例：redis://127.0.0.1:6379/11
+    #      例：redis://127.0.0.1:6380/11
     #    - MALL_API_BASE_URL：商城 API 根地址（health mall_api 探活用 / Agent 工具调用）
     MALL_BRIDGE_MYSQL_URL: str = ""
     MALL_BRIDGE_REDIS_URL: str = ""
@@ -220,16 +240,33 @@ class Settings(BaseSettings):
     def BASE_DIR(self) -> Path:
         return Path(__file__).resolve().parent.parent
 
+    @property
+    def IS_PRODUCTION(self) -> bool:
+        return (self.APP_ENV or "").strip().lower() in {"production", "prod"}
+
+    @property
+    def CORS_ORIGIN_LIST(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ALLOW_ORIGINS.split(",") if origin.strip()]
+
     def model_post_init(self, __context) -> None:
-        """模型构建完成后的钩子：装配正式 logger + 检测弱密钥 + DashScope Key 为空报警。"""
+        """模型构建完成后的钩子：装配正式 logger + 密钥/CORS 安全校验 + DashScope Key 为空报警。"""
         # 先装配正式 logger（之前是 logger.py 里的最小 stdout 配置），再打日志
         from app.core.logger import setup_logger
         setup_logger(self)
         # —— 4 个关键密钥统一做强度检测（RAG 主 + 2 个共享 JWT + 1 个内部同步） ——
-        _validate_secret_key_strength(self.SECRET_KEY, source="Settings.SECRET_KEY")
-        _validate_secret_key_strength(self.STELLAR_ADMIN_SECRET_KEY, source="Settings.STELLAR_ADMIN_SECRET_KEY")
-        _validate_secret_key_strength(self.STELLAR_USER_SECRET_KEY, source="Settings.STELLAR_USER_SECRET_KEY")
-        _validate_secret_key_strength(self.STELLAR_RAG_INTERNAL_SYNC_SECRET, source="Settings.STELLAR_RAG_INTERNAL_SYNC_SECRET")
+        # 生产环境默认 fail-fast，与 Java 端安全启动检查保持一致；开发/测试仅告警
+        strict_secrets = self.IS_PRODUCTION and not self.ALLOW_INSECURE_SECRETS
+        _validate_secret_key_strength(self.SECRET_KEY, source="Settings.SECRET_KEY", strict=strict_secrets)
+        _validate_secret_key_strength(self.STELLAR_ADMIN_SECRET_KEY, source="Settings.STELLAR_ADMIN_SECRET_KEY", strict=strict_secrets)
+        _validate_secret_key_strength(self.STELLAR_USER_SECRET_KEY, source="Settings.STELLAR_USER_SECRET_KEY", strict=strict_secrets)
+        _validate_secret_key_strength(self.STELLAR_RAG_INTERNAL_SYNC_SECRET, source="Settings.STELLAR_RAG_INTERNAL_SYNC_SECRET", strict=strict_secrets)
+        if self.IS_PRODUCTION:
+            cors_origins = self.CORS_ORIGIN_LIST
+            if not cors_origins or "*" in cors_origins:
+                raise RuntimeError(
+                    "[Settings] 生产环境 CORS_ALLOW_ORIGINS 必须显式配置具体来源域名（逗号分隔），"
+                    "禁止使用 * 或留空"
+                )
         from app.core.logger import logger as _logger
         if not (self.LLM_API_KEY or self.DASHSCOPE_API_KEY):
             _logger.warning(
@@ -243,4 +280,4 @@ class Settings(BaseSettings):
             )
 
 
-settings = Settings()
+settings = Settings()  # type: ignore[call-arg]

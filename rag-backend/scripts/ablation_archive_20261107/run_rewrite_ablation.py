@@ -9,7 +9,7 @@
   oracle       人工自包含完整问句检索（改写质量上界）
 
 用法（cwd 必须是 rag-backend 根目录）：
-  python scripts/ablation/run_rewrite_ablation.py
+  python scripts/ablation_archive_20261107/run_rewrite_ablation.py
 输出：带时间戳的新 JSON；--dry-run 离线检查，--repeats 默认两轮。
 """
 import json

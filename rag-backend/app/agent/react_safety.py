@@ -16,22 +16,27 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
-from typing import Dict, List, Optional, Set
-
-from app.core.logger import logger
+from typing import Dict, Optional, Set
 
 # ---- 工具风险元数据统一来自 tool_registry（单一来源）----
 from app.agent.tool_registry import (  # noqa: E402
-    HIGH_RISK_WRITE,
     CONFIRM_MESSAGE_TEMPLATE,
+    HIGH_RISK_WRITE,
     IDENTIFIER_PARAMS,
-    READ_ONLY_TOOLS as _REGISTRY_READ_ONLY_TOOLS,
-    REVERSIBLE_WRITE_TOOLS as _REGISTRY_REVERSIBLE_WRITE_TOOLS,
     TOOL_LEVELS,
     WRITE_IDENTIFIER_REQS,
-    HIGH_RISK_WRITE_TOOLS as _REGISTRY_HIGH_RISK_WRITE_TOOLS,
     is_confirmed,
 )
+from app.agent.tool_registry import (
+    HIGH_RISK_WRITE_TOOLS as _REGISTRY_HIGH_RISK_WRITE_TOOLS,
+)
+from app.agent.tool_registry import (
+    READ_ONLY_TOOLS as _REGISTRY_READ_ONLY_TOOLS,
+)
+from app.agent.tool_registry import (
+    REVERSIBLE_WRITE_TOOLS as _REGISTRY_REVERSIBLE_WRITE_TOOLS,
+)
+from app.core.logger import logger
 
 READ_ONLY_TOOLS: Set[str] = set(_REGISTRY_READ_ONLY_TOOLS)
 REVERSIBLE_WRITE_TOOLS: Set[str] = set(_REGISTRY_REVERSIBLE_WRITE_TOOLS)
