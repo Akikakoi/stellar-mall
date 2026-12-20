@@ -14,6 +14,12 @@ function Write-Ok { param([string]$Message) Write-Host $Message -ForegroundColor
 function Write-Warn { param([string]$Message) Write-Host $Message -ForegroundColor Yellow }
 function Write-Err { param([string]$Message) Write-Host $Message -ForegroundColor Red }
 
+# 失败退出前暂停，避免双击/Run with PowerShell 运行时窗口一闪而过、看不到报错
+function Exit-WithPause {
+    Read-Host "Press Enter to exit"
+    exit 1
+}
+
 # ---------- 绔彛鍗犵敤妫€娴嬶紙瀹夊叏鐗堟湰锛?----------
 function Stop-ProcessByPort {
     param([int]$Port, [string[]]$AllowedPatterns)
@@ -40,7 +46,7 @@ function Stop-ProcessByPort {
     if (-not $isAllowed) {
         Write-Err "Port $Port is occupied by an unknown process (PID=$($proc.Id)): $cmdLine"
         Write-Err "Please free port $Port manually, or confirm this process can be terminated."
-        exit 1
+        Exit-WithPause
     }
 
     Write-Warn "Port $Port is used by PID=$($proc.Id), killing allowed process..."
@@ -150,12 +156,12 @@ function Test-ConfigConsistency {
     if (-not (Test-Path $javaConfig)) {
         Write-Err "Java config not found: $javaConfig"
         Write-Err "Please copy from application-dev.yml.example and fill in correct values."
-        exit 1
+        Exit-WithPause
     }
     if (-not (Test-Path $ragEnv)) {
         Write-Err "RAG backend .env not found: $ragEnv"
         Write-Err "Please copy from .env.example and fill in correct values."
-        exit 1
+        Exit-WithPause
     }
 
     # 璇诲彇鍏抽敭瀵嗛挜
@@ -196,7 +202,7 @@ function Test-ConfigConsistency {
 
     if ($errors -gt 0) {
         Write-Err "Configuration consistency check failed. RAG backend will return 401/500 if keys mismatch."
-        exit 1
+        Exit-WithPause
     }
 
     Write-Ok "Configuration consistency check passed"
@@ -225,7 +231,7 @@ function Test-DependencyServices {
     if (-not (Test-Port -Address $mysqlHost -Port $mysqlPort)) {
         Write-Err "MySQL is not reachable at ${mysqlHost}:${mysqlPort}"
         Write-Err "Please start MySQL and create database 'stellar_mall' before running this script."
-        exit 1
+        Exit-WithPause
     }
     Write-Ok "MySQL is reachable"
 
@@ -240,6 +246,7 @@ function Test-DependencyServices {
 
 # ---------- 涓绘祦绋?----------
 try {
+    Set-Location -LiteralPath $PROJECT_ROOT
     Write-Host "=========================================" -ForegroundColor Cyan
     Write-Host "     Stellar Mall Quick Start" -ForegroundColor Cyan
     Write-Host "=========================================" -ForegroundColor Cyan
@@ -248,11 +255,11 @@ try {
 
     if (-not (Test-Path $BACKEND_DIR)) {
         Write-Err "Backend dir not found: $BACKEND_DIR"
-        exit 1
+        Exit-WithPause
     }
     if (-not (Test-Path $FRONTEND_DIR)) {
         Write-Err "Frontend dir not found: $FRONTEND_DIR"
-        exit 1
+        Exit-WithPause
     }
 
     Test-ConfigConsistency
@@ -268,7 +275,7 @@ try {
     & "$PROJECT_ROOT\mvnw.cmd" install -pl stellar-pojo,stellar-common -DskipTests -q
     if ($LASTEXITCODE -ne 0) {
         Write-Err "Java dependency install failed!"
-        exit 1
+        Exit-WithPause
     }
     Write-Ok "Java dependencies installed"
 
@@ -284,7 +291,7 @@ try {
 
     if (-not (Wait-ForPort -Port $BACKEND_PORT -Name "Java Backend" -MaxSeconds 180)) {
         Write-Err "Java backend startup timeout, check the backend PowerShell window for errors"
-        exit 1
+        Exit-WithPause
     }
     Write-Ok "API: http://localhost:$BACKEND_PORT"
     Write-Ok "Swagger: http://localhost:$BACKEND_PORT/doc.html"
@@ -303,7 +310,7 @@ try {
             if ($ragProc)     { Stop-Process -Id $ragProc.Id -Force -ErrorAction SilentlyContinue }
             Stop-ProcessByPort -Port $BACKEND_PORT -AllowedPatterns @("java", "maven", "mvnw")
             Stop-ProcessByPort -Port $RAG_PORT -AllowedPatterns @("python", "uvicorn")
-            exit 1
+            Exit-WithPause
         }
         Write-Ok "RAG Backend: http://localhost:$RAG_PORT"
         Write-Ok "Docs: http://localhost:$RAG_PORT/docs"
@@ -324,7 +331,7 @@ try {
         if ($ragProc)     { Stop-Process -Id $ragProc.Id -Force -ErrorAction SilentlyContinue }
         Stop-ProcessByPort -Port $BACKEND_PORT -AllowedPatterns @("java", "maven", "mvnw")
         Stop-ProcessByPort -Port $RAG_PORT -AllowedPatterns @("python", "uvicorn")
-        exit 1
+        Exit-WithPause
     }
 
     Write-Host ""
@@ -359,5 +366,5 @@ try {
 } catch {
     Write-Err "ERROR: $_"
     Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
-    Read-Host "Press Enter to exit"
+    Exit-WithPause
 }
