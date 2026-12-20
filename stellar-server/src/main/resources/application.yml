@@ -194,6 +194,12 @@ stellar:
         search-intent-weight: 0.10
         seed-weight: 0.45
         cross-category-weight: 0.10
+    # UserCF 第六路：画像间余弦相似度，相似用户交互过的商品加权累加（全局权重，A/B 两组共用）
+    user-cf-weight: 0.25
+    user-cf-min-items: 3
+    similar-user-top-k: 40
+    user-cf-min-similarity: 0.05
+    user-cf-max-profiles: 500
   # 邮件发送（邮箱验证码）
   # enabled=true 走真实 SMTP 发送；enabled=false（默认）为开发模式，
   # 不真实发信，接口直接返回验证码方便本地调试

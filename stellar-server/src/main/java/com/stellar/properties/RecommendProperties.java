@@ -143,4 +143,19 @@ public class RecommendProperties {
 
     /** 详情页 seed 向量相似度与行为共现相似度融合时的向量折扣系数 */
     private double seedVectorBlend = 0.90;
+
+    /** UserCF 第六路权重（类似 vector-weight 为全局权重，不随 A/B 变体变化） */
+    private double userCfWeight = 0.25;
+
+    /** 参与用户相似度的画像最少商品数：行为太少的画像邻居不稳定，直接不启用该路 */
+    private int userCfMinItems = 3;
+
+    /** 每个画像保留的最相似邻居数上限 */
+    private int similarUserTopK = 40;
+
+    /** 用户相似度最低阈值（余弦），低于此值视为噪声邻居 */
+    private double userCfMinSimilarity = 0.05;
+
+    /** 参与用户-用户相似度计算的画像数上限：超出时按画像总得分取前列，防止 O(U²) 膨胀 */
+    private int userCfMaxProfiles = 500;
 }

@@ -648,4 +648,71 @@ class RecommendServiceImplTest {
         assertEquals("hybrid", res.getStrategy());
         verifyNoInteractions(esClientProvider, esOpsProvider);
     }
+
+    // ===================== UserCF 相似用户 =====================
+
+    @Test
+    @DisplayName("UserCF：相似用户交互过的跨类目商品被召回，带 usercf 来源与理由")
+    void userCfRecommendsNeighborItem() {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 0),
+                bh(1L, null, 3, "view_item", 0),
+                bh(2L, null, 1, "view_item", 0),
+                bh(2L, null, 2, "view_item", 0),
+                bh(2L, null, 4, "view_item", 0),
+                bh(2L, null, 5, "view_item", 0)
+        ));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        assertTrue(res.getPersonalized());
+        RecommendItemVO item4 = res.getItems().stream()
+                .filter(i -> i.getId() == 4L).findFirst().orElseThrow();
+        assertEquals("usercf", item4.getSource());
+        assertTrue(item4.getReason().contains("兴趣相似"));
+        assertFalse(ids(res).contains(1L), "已交互商品不应出现");
+        assertFalse(ids(res).contains(2L));
+        assertFalse(ids(res).contains(3L));
+    }
+
+    @Test
+    @DisplayName("UserCF 门槛：画像商品数不足 3 不产生相似用户，不出现 usercf 来源")
+    void userCfSkippedForSmallProfiles() {
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 0),
+                bh(2L, null, 1, "view_item", 0),
+                bh(2L, null, 2, "view_item", 0),
+                bh(2L, null, 4, "view_item", 0)
+        ));
+
+        RecommendResultVO res = service.recommend(1L, null, 10, null, null, false);
+
+        assertTrue(res.getItems().stream().noneMatch(i -> "usercf".equals(i.getSource())));
+    }
+
+    @Test
+    @DisplayName("userCfWeight=0：关闭 UserCF 路，不出 usercf 来源")
+    void userCfDisabledByWeight() {
+        RecommendProperties off = new RecommendProperties();
+        off.getAb().setEnabled(false);
+        off.setUserCfWeight(0.0);
+        RecommendServiceImpl svc = new RecommendServiceImpl(
+                behaviorMapper, spuMapper, off, esClientProvider, esOpsProvider);
+        when(behaviorMapper.listRecentForRecommendation(anyInt())).thenReturn(List.of(
+                bh(1L, null, 1, "view_item", 0),
+                bh(1L, null, 2, "view_item", 0),
+                bh(1L, null, 3, "view_item", 0),
+                bh(2L, null, 1, "view_item", 0),
+                bh(2L, null, 2, "view_item", 0),
+                bh(2L, null, 4, "view_item", 0),
+                bh(2L, null, 5, "view_item", 0)
+        ));
+
+        RecommendResultVO res = svc.recommend(1L, null, 10, null, null, false);
+
+        assertFalse(res.getItems().isEmpty());
+        assertTrue(res.getItems().stream().noneMatch(i -> "usercf".equals(i.getSource())));
+    }
 }

@@ -1,12 +1,14 @@
-"""离线评估：ItemCF / 内容偏好 / 热度 / 混合推荐 / 搜索意图 / 曝光负反馈。
+"""离线评估：ItemCF / UserCF / 内容偏好 / 热度 / 混合推荐 / 搜索意图 / 曝光负反馈。
 
 做法：
 - 只读 stellar_user_behavior 与 stellar_spu，不写任何业务表；
 - 每个用户按时间留出「最后一次交互的商品」作为测试集，训练集删除该商品的所有该用户事件；
 - 行为权重 view=1 / cart=3 / favorite=4 / order=5，30 天半衰；
-- ItemCF 使用 item-item 余弦相似度，跨类目共现权重 0.35，与线上接口保持一致；
+- ItemCF 使用 item-item 余弦相似度，跨类目共现权重 0.10，与线上接口保持一致；
+- UserCF：画像间余弦相似度（单画像 top40 商品截断），每个画像保留 top40 近邻，
+  相似用户交互过的商品按「相似度 × 邻居内归一化得分」加权累加，第六路独立权重；
 - 搜索意图：search 关键词与「名称 + 副标题 + 类目名」做 bigram 覆盖率匹配，独立第四路，
-  权重 search-intent-weight（线上 0.35）；测试集商品会被显式排除，避免信息泄漏；
+  权重 search-intent-weight（线上 0.10）；测试集商品会被显式排除，避免信息泄漏；
 - 曝光负反馈：view_item_list 的 itemIds/spuIds 里出现但 train 中从未交互的商品累计疲劳，
   每次降权 0.18、封顶 0.45，曝光半衰 14 天，推荐位权重 1.0 / 普通列表 0.5；
 - 指标：Recall@K、NDCG@K、覆盖率、新品占比、稀疏类目占比、平均类目数。
@@ -15,6 +17,7 @@
   python scripts/recommend_eval.py
   python scripts/recommend_eval.py --k 5,10,20 --out .workbuddy/tmp/recommend_eval.json
   python scripts/recommend_eval.py --sweep            # 网格搜索 cf/content/pop/intent 权重
+  python scripts/recommend_eval.py --no-usercf        # 关闭 UserCF 路做消融对比
 """
 from __future__ import annotations
 
@@ -54,7 +57,11 @@ SPARSE_CATS = {285, 286, 10, 284, 8}
 NEW_IDS = set(range(181, 214))
 
 # 与 RecommendProperties / application.yml 保持一致
-W_CF, W_CONTENT, W_POPULAR, W_INTENT = 0.30, 0.30, 0.20, 0.10
+W_CF, W_CONTENT, W_POPULAR, W_INTENT, W_USERCF = 0.30, 0.30, 0.20, 0.10, 0.25
+USER_CF_MIN_ITEMS = 3
+SIMILAR_USER_TOPK = 40
+USER_CF_MIN_SIMILARITY = 0.05
+USER_CF_MAX_PROFILES = 500
 SEARCH_INTENT_MIN_SCORE = 0.20
 SEARCH_EVENT_WEIGHT = 1.50
 EXPOSURE_NEG_ENABLED = True
@@ -209,7 +216,50 @@ def build_model(train, items):
             user_price[uid] = weighted_price / total
         user_cat[uid] = cat
 
-    return dict(similar=similar, popularity=popularity, user_cat=user_cat, user_price=user_price)
+    # UserCF：画像间余弦相似度，与线上 buildUserSimilarities 一致（单画像 topN 商品截断）
+    vectors, norms = {}, {}
+    for uid, scores in train.items():
+        pairs = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:MAX_ITEMS_PER_USER]
+        if len(pairs) < USER_CF_MIN_ITEMS:
+            continue
+        vectors[uid] = dict(pairs)
+        norms[uid] = sum(s * s for _, s in pairs)
+    if len(vectors) > USER_CF_MAX_PROFILES:
+        kept = sorted(vectors, key=lambda u: -sum(vectors[u].values()))[:USER_CF_MAX_PROFILES]
+        vectors = {u: vectors[u] for u in kept}
+        norms = {u: norms[u] for u in kept}
+    by_item = defaultdict(list)
+    for uid, vec in vectors.items():
+        for spu, s in vec.items():
+            by_item[spu].append((uid, s))
+    dot = defaultdict(lambda: defaultdict(float))
+    for entries in by_item.values():
+        for i in range(len(entries)):
+            for j in range(i + 1, len(entries)):
+                a, sa = entries[i]
+                b, sb = entries[j]
+                v = sa * sb
+                dot[a][b] += v
+                dot[b][a] += v
+    user_similar = {}
+    for a, targets in dot.items():
+        na = norms.get(a, 0.0)
+        if na <= 0:
+            continue
+        sims = []
+        for b, d in targets.items():
+            nb = norms.get(b, 0.0)
+            if nb <= 0:
+                continue
+            sim = d / math.sqrt(na * nb)
+            if sim >= USER_CF_MIN_SIMILARITY:
+                sims.append((b, sim))
+        if sims:
+            sims.sort(key=lambda x: x[1], reverse=True)
+            user_similar[a] = sims[:SIMILAR_USER_TOPK]
+
+    return dict(similar=similar, user_similar=user_similar, popularity=popularity,
+                user_cat=user_cat, user_price=user_price)
 
 
 # ===================== 搜索意图 =====================
@@ -371,6 +421,21 @@ def fatigue_factor(fatigue):
 COMPONENTS = {}
 
 
+def usercf_scores(uid, train, model):
+    """相似用户画像商品按 相似度 × 邻居内归一化得分 累加（排除本人已交互）。"""
+    seen = set(train.get(uid, {}))
+    ucf = defaultdict(float)
+    for v, sim in model.get("user_similar", {}).get(uid, []):
+        nv = train.get(v, {})
+        mx = max(nv.values()) if nv else 0.0
+        if mx <= 0:
+            continue
+        for spu, s in nv.items():
+            if spu not in seen:
+                ucf[spu] += sim * (s / mx)
+    return ucf
+
+
 def components(uid, train, items, model, cross_w=0.10):
     """按用户 + 跨类目系数缓存各路分量，网格搜索时只重算加权和。"""
     key = (uid, round(cross_w, 4))
@@ -403,6 +468,7 @@ def components(uid, train, items, model, cross_w=0.10):
         content_n=norm_scores(content),
         pop_n=norm_scores(pop),
         intent_n=intent_n,
+        ucf_n=norm_scores(dict(usercf_scores(uid, train, model))),
         has_intent=bool(intent_n),
         fatigue={k: v for k, v in fatigue.items() if k not in seen},
         cats=cats,
@@ -431,16 +497,19 @@ def rank_hybrid(c, k, items, weights, params, use_neg=True, use_intent=True,
     content_w = weights["content"]
     pop_w = weights["pop"]
     intent_w = weights["intent"] if (use_intent and c["has_intent"]) else 0.0
-    base_sum = cf_w + content_w + pop_w + intent_w
-    cf_n, content_n, pop_n, intent_n = c["cf_n"], c["content_n"], c["pop_n"], c["intent_n"]
-    candidate_ids = set(cf_n) | set(content_n) | set(pop_n) | set(intent_n)
+    ucf_w = weights.get("ucf", 0.0)
+    base_sum = cf_w + content_w + pop_w + intent_w + ucf_w
+    cf_n, content_n, pop_n, intent_n, ucf_n = (
+        c["cf_n"], c["content_n"], c["pop_n"], c["intent_n"], c["ucf_n"])
+    candidate_ids = set(cf_n) | set(content_n) | set(pop_n) | set(intent_n) | set(ucf_n)
     if seed_sim:
         candidate_ids |= set(seed_sim)
     ranked = []
     for spu in candidate_ids:
         it = items[spu]
         base = (cf_w * cf_n.get(spu, 0.0) + content_w * content_n.get(spu, 0.0)
-                + pop_w * pop_n.get(spu, 0.0) + intent_w * intent_n.get(spu, 0.0))
+                + pop_w * pop_n.get(spu, 0.0) + intent_w * intent_n.get(spu, 0.0)
+                + ucf_w * ucf_n.get(spu, 0.0))
         if seed_sim:
             seed_w = params["seed_weight"]
             rest = max(0.0, 1.0 - seed_w) / base_sum if base_sum > 0 else 0.0
@@ -502,6 +571,14 @@ def rec_itemcf(uid, k, train, items, model):
     if not cf:
         return rec_popular(uid, k, train, items, model)
     ranked = sorted(cf.items(), key=lambda x: x[1], reverse=True)
+    return [spu for spu, _ in ranked[:k]]
+
+
+def rec_usercf(uid, k, train, items, model):
+    ucf = usercf_scores(uid, train, model)
+    if not ucf:
+        return rec_popular(uid, k, train, items, model)
+    ranked = sorted(ucf.items(), key=lambda x: x[1], reverse=True)
     return [spu for spu, _ in ranked[:k]]
 
 
@@ -573,9 +650,10 @@ def main():
     ap.add_argument("--sweep", action="store_true", help="网格搜索融合权重")
     ap.add_argument("--sweep-k", type=int, default=10, help="网格搜索用的 K")
     ap.add_argument("--sweep-top", type=int, default=10, help="输出前 N 组权重")
-    ap.add_argument("--weights", default="", help="自定义权重 cf,content,pop,intent（覆盖线上默认）")
+    ap.add_argument("--weights", default="", help="自定义权重 cf,content,pop,intent[,usercf]（覆盖线上默认）")
     ap.add_argument("--no-neg", action="store_true", help="关闭曝光负反馈")
     ap.add_argument("--no-intent", action="store_true", help="关闭搜索意图")
+    ap.add_argument("--no-usercf", action="store_true", help="关闭 UserCF 路")
     ap.add_argument("--sweep-params", action="store_true",
                     help="扫描 category-prior / cross-category / seed-weight 三个参数")
     ap.add_argument("--cross", type=float, default=None, help="覆盖跨类目共现系数")
@@ -584,12 +662,15 @@ def main():
     args = ap.parse_args()
     ks = [int(x) for x in args.k.split(",") if x.strip()]
 
-    weights = dict(cf=W_CF, content=W_CONTENT, pop=W_POPULAR, intent=W_INTENT)
+    weights = dict(cf=W_CF, content=W_CONTENT, pop=W_POPULAR, intent=W_INTENT, ucf=W_USERCF)
+    if args.no_usercf:
+        weights["ucf"] = 0.0
     if args.weights:
         parts = [float(x) for x in args.weights.split(",")]
-        if len(parts) != 4:
-            raise SystemExit("--weights 需要 4 个值：cf,content,pop,intent")
-        weights = dict(zip(("cf", "content", "pop", "intent"), parts))
+        if len(parts) not in (4, 5):
+            raise SystemExit("--weights 需要 4 或 5 个值：cf,content,pop,intent[,usercf]")
+        keys = ("cf", "content", "pop", "intent", "ucf")
+        weights = dict(zip(keys, parts + [0.0] * (5 - len(parts))))
 
     base_params = dict(DEFAULT_PARAMS)
     if args.cross is not None:
@@ -622,6 +703,7 @@ def main():
     algos = [
         ("popular", rec_popular),
         ("itemcf", rec_itemcf),
+        ("usercf", rec_usercf),
         ("content", rec_content),
         ("hybrid", make_hybrid(weights, base_params, use_neg=False, use_intent=False)),
         ("+search", make_hybrid(weights, base_params, use_neg=False, use_intent=not args.no_intent)),
@@ -649,7 +731,7 @@ def main():
                 [0.20, 0.30, 0.40, 0.50],
                 [0.05, 0.10, 0.15, 0.20],
                 [0.00, 0.20, 0.35, 0.50]):
-            w = dict(cf=cf_w, content=content_w, pop=pop_w, intent=intent_w)
+            w = dict(cf=cf_w, content=content_w, pop=pop_w, intent=intent_w, ucf=weights["ucf"])
             r = evaluate("sweep", make_hybrid(w, use_neg=True), train, tests, items, model, args.sweep_k)
             sweep_rows.append(dict(weights=w, recall=r["recall"], ndcg=r["ndcg"],
                                    coverage=r["coverage"], avg_categories=r["avg_categories"]))
