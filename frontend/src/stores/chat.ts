@@ -24,7 +24,7 @@ const INITIAL_STATE = (): ChatState => ({
   loading: false,
 })
 
-interface ChatState {
+export interface ChatState {
   conversations: Conversation[]
   activeId: number | null
   messages: ChatMessage[]

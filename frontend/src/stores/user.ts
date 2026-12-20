@@ -33,7 +33,7 @@ function safeRemove(key: string) {
   storage.local.remove(key)
 }
 
-interface UserState {
+export interface UserState {
   /** 用户 ID */
   userId: number | null
   /** 登录 Token(access) */
