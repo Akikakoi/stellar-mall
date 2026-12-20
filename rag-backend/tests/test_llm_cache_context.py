@@ -229,3 +229,55 @@ def test_relaxed_threshold_still_requires_minimum_similarity(monkeypatch):
         "AX3000 路由器支持哪些无线协议",
         0.79,
     ) is None
+
+
+def test_negation_conflict_rejected_even_above_base_threshold(monkeypatch):
+    # v3 对抗集实测：支持/不支持问句余弦常高于 0.90，必须由否定极性硬闸拦截
+    assert _run_semantic(
+        monkeypatch,
+        "AX3000 路由器不支持哪些无线协议",
+        "AX3000 路由器支持哪些无线协议",
+        0.97,
+    ) is None
+    assert _run_semantic(
+        monkeypatch,
+        "星耀 X100 Pro Max 不支持卫星通信吗",
+        "星耀 X100 Pro Max 支持卫星通信吗",
+        0.97,
+    ) is None
+
+
+def test_async_negation_conflict_rejected_above_base_threshold(monkeypatch):
+    import asyncio
+    import time
+
+    meta = {
+        "query": "星耀 X100 Pro Max 支持卫星通信吗",
+        "model": settings.LLM_MODEL_NAME,
+        "temperature": settings.LLM_TEMPERATURE,
+        "system_prompt_hash": "h",
+        "context_hash": "ctx",
+        "context_keys_json": '["k"]',
+        "cache_type": "answer",
+        "answer": "缓存答案",
+        "sources_json": "[]",
+        "created_at": time.time(),
+        "hit_count": 0,
+        "intent": "product_consult",
+        "tokens_used": 1,
+        "suggestions_json": "[]",
+    }
+    monkeypatch.setattr(cache_module, "_get_semantic_collection",
+                        lambda: _FakeCollection(meta, 0.97))
+    hit = asyncio.run(cache_module._semantic_search(
+        query="星耀 X100 Pro Max 不支持卫星通信吗",
+        model=settings.LLM_MODEL_NAME,
+        temperature=settings.LLM_TEMPERATURE,
+        system_prompt_hash="h",
+        cache_type="answer",
+        context_hash="ctx",
+        query_emb=[1.0, 0.0],
+        context_keys=["k"],
+    ))
+    assert hit is None
+
