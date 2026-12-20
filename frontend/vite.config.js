@@ -45,6 +45,12 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src')
     }
   },
+  // 预扫描所有页面（含路由懒加载的管理端页面）：
+  // Element Plus 按需引入时，若等到首次访问某个懒加载页面才发现新依赖，
+  // Vite 会二次预构建并让已发出的 chunk 失效（表现为该页白屏、报 chunk 不存在）。
+  optimizeDeps: {
+    entries: ['index.html', 'src/**/*.{vue,ts}']
+  },
   server: {
     port: 5173,
     proxy: {
