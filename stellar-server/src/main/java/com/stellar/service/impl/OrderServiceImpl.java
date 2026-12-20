@@ -11,10 +11,8 @@ import com.stellar.service.OrderCancelService;
 import com.stellar.service.OrderService;
 import com.stellar.service.NotificationService;
 import com.stellar.service.PointsService;
-import com.stellar.service.ServiceFeeResolver;
 import com.stellar.service.SkuStockService;
 import com.stellar.service.UserMessageService;
-import com.stellar.vo.MallOrderItemVO;
 import com.stellar.vo.MallOrderVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +27,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,9 +34,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * 订单服务实现类。
@@ -98,7 +92,7 @@ public class OrderServiceImpl implements OrderService {
             throw new BaseException(MessageConstant.SHOPPING_CART_IS_NULL);
         }
 
-        List<OrderLine> lines = buildLinesFromCarts(carts);
+        List<OrderLine> lines = lineBuilder().buildLinesFromCarts(carts);
         checkPerUserLimit(uid, lines);
         // 先生成订单号再扣库存，出入库日志可关联业务单号
         String orderNo = generateOrderNo();
@@ -139,7 +133,7 @@ public class OrderServiceImpl implements OrderService {
             throw new BaseException(MessageConstant.SHOPPING_CART_IS_NULL);
         }
 
-        List<OrderLine> lines = buildLinesFromItems(dto.getItems());
+        List<OrderLine> lines = lineBuilder().buildLinesFromItems(dto.getItems());
         checkPerUserLimit(uid, lines);
         // 先生成订单号再扣库存，出入库日志可关联业务单号
         String orderNo = generateOrderNo();
@@ -166,98 +160,6 @@ public class OrderServiceImpl implements OrderService {
     private void validateSubmitDto(OrderSubmitDTO dto) {
         if (dto == null || dto.getAddress() == null || dto.getAddress().trim().isEmpty()) {
             throw new BaseException(MessageConstant.ADDRESS_BOOK_IS_NULL);
-        }
-    }
-
-    private List<OrderLine> buildLinesFromCarts(List<Cart> carts) {
-        // 批量查询 SKU，消除逐条 getById 的 N+1 读
-        List<Long> skuIds = carts.stream()
-                .map(Cart::getSkuId).filter(Objects::nonNull).distinct().collect(Collectors.toList());
-        Map<Long, Sku> skuMap = loadSkusByIds(skuIds);
-        // 批量查询 SPU（取自 cart.spuId）
-        List<Long> spuIds = carts.stream()
-                .map(Cart::getSpuId).filter(Objects::nonNull).distinct().collect(Collectors.toList());
-        Map<Long, Spu> spuMap = loadSpusByIds(spuIds);
-
-        List<OrderLine> lines = new ArrayList<>(carts.size());
-        for (Cart c : carts) {
-            Sku sku = skuMap.get(c.getSkuId());
-            if (sku == null) throw new BaseException(MessageConstant.SKU_NOT_FOUND);
-            if (sku.getStatus() == null || sku.getStatus() != 1) {
-                throw new BaseException("商品「" + sku.getName() + "」已停售，无法下单，请从购物车移除后重试");
-            }
-            int qty = c.getQty() == null ? 1 : c.getQty();
-            if (qty < 1) {
-                throw new BaseException(MessageConstant.ILLEGAL_PARAMETER + "（购买数量必须大于 0）");
-            }
-            checkStock(sku, qty);
-            Spu spu = c.getSpuId() == null ? null : spuMap.get(c.getSpuId());
-            // 保障服务费权威重算：以服务表价格为准（不信任前端金额），快照 JSON 用库内数据重建；
-            // 购物车 extraAmount 为单价口径，行金额 = 单价 × 数量
-            ServiceFeeResolver.Resolved svc = ServiceFeeResolver.resolve(
-                    spuServiceMapper, sku.getSpuId(), c.getServiceInfo());
-            BigDecimal lineExtra = svc.unitExtra().multiply(BigDecimal.valueOf(qty));
-            lines.add(buildLine(c, sku, spu, qty, lineExtra, svc.snapshotJson()));
-        }
-        return lines;
-    }
-
-    private List<OrderLine> buildLinesFromItems(List<OrderSubmitDTO.OrderItemDTO> items) {
-        List<Long> skuIds = items.stream()
-                .map(OrderSubmitDTO.OrderItemDTO::getSkuId).filter(Objects::nonNull).distinct().collect(Collectors.toList());
-        Map<Long, Sku> skuMap = loadSkusByIds(skuIds);
-        // SPU 取自 sku.spuId
-        List<Long> spuIds = skuMap.values().stream()
-                .map(Sku::getSpuId).filter(Objects::nonNull).distinct().collect(Collectors.toList());
-        Map<Long, Spu> spuMap = loadSpusByIds(spuIds);
-
-        List<OrderLine> lines = new ArrayList<>(items.size());
-        for (OrderSubmitDTO.OrderItemDTO item : items) {
-            if (item.getSkuId() == null) {
-                throw new BaseException(MessageConstant.ILLEGAL_PARAMETER);
-            }
-            Sku sku = skuMap.get(item.getSkuId());
-            if (sku == null) throw new BaseException(MessageConstant.SKU_NOT_FOUND);
-            if (sku.getStatus() == null || sku.getStatus() != 1) {
-                throw new BaseException("商品「" + sku.getName() + "」已停售，无法下单");
-            }
-            int qty = item.getQuantity() == null ? 1 : item.getQuantity();
-            if (qty < 1) {
-                throw new BaseException(MessageConstant.ILLEGAL_PARAMETER + "（购买数量必须大于 0）");
-            }
-            checkStock(sku, qty);
-            // 保障服务费权威重算：以服务表价格为准（不信任前端 extraAmount），行金额 = 单价 × 数量；
-            // 前端直购链路传的 extraAmount 已乘过数量，此处忽略并按单价口径重算
-            Spu spu = sku.getSpuId() == null ? null : spuMap.get(sku.getSpuId());
-            ServiceFeeResolver.Resolved svc = ServiceFeeResolver.resolve(
-                    spuServiceMapper, sku.getSpuId(), item.getServiceInfo());
-            BigDecimal lineExtra = svc.unitExtra().multiply(BigDecimal.valueOf(qty));
-            lines.add(buildLine(null, sku, spu, qty, lineExtra, svc.snapshotJson()));
-        }
-        return lines;
-    }
-
-    /** 批量查 SKU 并按 id 索引，空入参返回空 Map。 */
-    private Map<Long, Sku> loadSkusByIds(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) return Collections.emptyMap();
-        List<Sku> skus = skuMapper.listByIds(ids);
-        if (skus == null) return Collections.emptyMap();
-        return skus.stream().collect(Collectors.toMap(Sku::getId, s -> s, (a, b) -> a));
-    }
-
-    /** 批量查 SPU 并按 id 索引，空入参返回空 Map。 */
-    private Map<Long, Spu> loadSpusByIds(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) return Collections.emptyMap();
-        List<Spu> spus = spuMapper.listByIds(ids);
-        if (spus == null) return Collections.emptyMap();
-        return spus.stream().collect(Collectors.toMap(Spu::getId, s -> s, (a, b) -> a));
-    }
-
-    private void checkStock(Sku sku, int qty) {
-        int stock = sku.getStock() == null ? 0 : sku.getStock();
-        if (stock < qty) {
-            throw new BaseException(MessageConstant.STOCK_NOT_ENOUGH
-                    + " (skuId=" + sku.getId() + ", stock=" + stock + ", need=" + qty + ")");
         }
     }
 
@@ -325,12 +227,6 @@ public class OrderServiceImpl implements OrderService {
             return BigDecimal.ZERO;
         }
         return face.max(BigDecimal.ZERO).min(base);
-    }
-
-    private OrderLine buildLine(Cart cart, Sku sku, Spu spu, int qty, BigDecimal extraAmount, String serviceInfo) {
-        BigDecimal price = sku.getPrice() == null ? BigDecimal.ZERO : sku.getPrice();
-        BigDecimal subtotal = price.multiply(BigDecimal.valueOf(qty));
-        return new OrderLine(cart, sku, spu, qty, price, subtotal, extraAmount, serviceInfo);
     }
 
     private void deductStock(List<OrderLine> lines, String orderNo) {
@@ -639,7 +535,7 @@ public class OrderServiceImpl implements OrderService {
         int offset = (page - 1) * pageSize;
         List<MallOrder> list = mallOrderMapper.listAll(offset, pageSize, status, orderNo, startTime, endTime);
         int total = mallOrderMapper.count(status, orderNo, startTime, endTime);
-        List<MallOrderVO> vos = toOrderVOs(list);
+        List<MallOrderVO> vos = viewAssembler().toOrderVOs(list);
         return new com.stellar.result.PageResult((long) total, vos);
     }
 
@@ -700,11 +596,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public MallOrderVO getDetail(Long orderId, Long userId) {
         MallOrder order = requireOrder(orderId, userId);
-        Map<Long, List<MallOrderItem>> itemMap = loadItemsByOrderIds(Collections.singletonList(orderId));
-        List<MallOrderItem> items = itemMap.getOrDefault(orderId, Collections.emptyList());
-        Map<Long, String> imageMap = loadSpuMainImages(extractSpuIds(items));
-        Map<Long, List<AfterSale>> refundMap = loadCompletedAfterSales(Collections.singletonList(orderId));
-        return toOrderVO(order, items, imageMap, refundMap.getOrDefault(orderId, Collections.emptyList()));
+        return viewAssembler().getDetailView(order);
     }
 
     /**
@@ -739,7 +631,7 @@ public class OrderServiceImpl implements OrderService {
         List<MallOrder> list = (statusList == null)
                 ? mallOrderMapper.listByUserId(userId)
                 : mallOrderMapper.listByUserIdAndStatus(userId, statusList);
-        return toOrderVOs(list);
+        return viewAssembler().toOrderVOs(list);
     }
 
     /** 前端数字 status → 后端字符串。 */
@@ -798,123 +690,12 @@ public class OrderServiceImpl implements OrderService {
         return "SO" + ts + uuid;
     }
 
-    private List<MallOrderVO> toOrderVOs(List<MallOrder> orders) {
-        if (orders == null || orders.isEmpty()) return Collections.emptyList();
-        List<Long> orderIds = orders.stream().map(MallOrder::getId).collect(Collectors.toList());
-        Map<Long, List<MallOrderItem>> itemMap = loadItemsByOrderIds(orderIds);
-        List<MallOrderItem> allItems = itemMap.values().stream()
-                .flatMap(List::stream).collect(Collectors.toList());
-        Map<Long, String> imageMap = loadSpuMainImages(extractSpuIds(allItems));
-        // 商品级退款标记：批量加载各订单已完成退款的售后单（含退款金额）
-        Map<Long, List<AfterSale>> refundMap = loadCompletedAfterSales(orderIds);
-        List<MallOrderVO> vos = new ArrayList<>(orders.size());
-        for (MallOrder o : orders) {
-            vos.add(toOrderVO(o, itemMap.getOrDefault(o.getId(), Collections.emptyList()),
-                    imageMap, refundMap.getOrDefault(o.getId(), Collections.emptyList())));
-        }
-        return vos;
+    private OrderLineBuilder lineBuilder() {
+        return new OrderLineBuilder(skuMapper, spuMapper, spuServiceMapper);
     }
 
-    /** 批量加载已完成退款的售后单，按订单 ID 分组（用于订单明细商品级退款标记）。 */
-    private Map<Long, List<AfterSale>> loadCompletedAfterSales(List<Long> orderIds) {
-        if (orderIds == null || orderIds.isEmpty()) return Collections.emptyMap();
-        List<AfterSale> list = afterSaleMapper.listCompletedByOrders(orderIds);
-        if (list == null || list.isEmpty()) return Collections.emptyMap();
-        return list.stream().collect(Collectors.groupingBy(AfterSale::getOrderId));
-    }
-
-    private Map<Long, List<MallOrderItem>> loadItemsByOrderIds(List<Long> orderIds) {
-        if (orderIds == null || orderIds.isEmpty()) return Collections.emptyMap();
-        List<MallOrderItem> items = mallOrderItemMapper.listByOrderIds(orderIds);
-        if (items == null) return Collections.emptyMap();
-        return items.stream().collect(Collectors.groupingBy(MallOrderItem::getOrderId));
-    }
-
-    private Set<Long> extractSpuIds(List<MallOrderItem> items) {
-        if (items == null) return Collections.emptySet();
-        return items.stream()
-                .filter(it -> it != null && it.getSpuId() != null)
-                .map(MallOrderItem::getSpuId)
-                .collect(Collectors.toSet());
-    }
-
-    private Map<Long, String> loadSpuMainImages(Set<Long> spuIds) {
-        if (spuIds == null || spuIds.isEmpty()) return Collections.emptyMap();
-        List<Spu> spus = spuMapper.listByIds(new ArrayList<>(spuIds));
-        if (spus == null) return Collections.emptyMap();
-        Map<Long, String> map = new HashMap<>(spus.size());
-        for (Spu s : spus) {
-            if (s != null && s.getId() != null) {
-                map.put(s.getId(), s.getMainImage());
-            }
-        }
-        return map;
-    }
-
-    private MallOrderVO toOrderVO(MallOrder o, List<MallOrderItem> items,
-                                  Map<Long, String> spuImageMap, List<AfterSale> completedAfterSales) {
-        // 商品级退款标记：按 SKU 汇总已完成售后退款金额；整单售后单（skuId=null，历史数据）覆盖全部商品
-        Map<Long, BigDecimal> refundBySku = new HashMap<>();
-        boolean wholeRefunded = false;
-        BigDecimal wholeRefundAmount = BigDecimal.ZERO;
-        if (completedAfterSales != null) {
-            for (AfterSale as : completedAfterSales) {
-                BigDecimal amt = as.getAmount() == null ? BigDecimal.ZERO : as.getAmount();
-                if (as.getSkuId() == null) {
-                    wholeRefunded = true;
-                    wholeRefundAmount = wholeRefundAmount.add(amt);
-                } else {
-                    refundBySku.merge(as.getSkuId(), amt, BigDecimal::add);
-                }
-            }
-        }
-        final boolean wholeRef = wholeRefunded;
-        final BigDecimal wholeRefund = wholeRefundAmount;
-        List<MallOrderItemVO> ivos = items == null ? Collections.emptyList() :
-                items.stream().map(it -> {
-                    String pic = null;
-                    if (it.getSpuId() != null && spuImageMap != null) {
-                        pic = spuImageMap.get(it.getSpuId());
-                    }
-                    boolean refunded = wholeRef
-                            || (it.getSkuId() != null && refundBySku.containsKey(it.getSkuId()));
-                    BigDecimal refundedAmount = wholeRef ? wholeRefund
-                            : (it.getSkuId() != null ? refundBySku.get(it.getSkuId()) : null);
-                    return MallOrderItemVO.builder()
-                            .id(it.getId())
-                            .spuId(it.getSpuId())
-                            .skuId(it.getSkuId())
-                            .spuName(it.getSpuName())
-                            .skuSpecs(it.getSkuSpecs())
-                            .price(it.getPrice())
-                            .qty(it.getQty())
-                            .subtotal(it.getSubtotal())
-                            .extraAmount(it.getExtraAmount())
-                            .serviceInfo(it.getServiceInfo())
-                            .pic(pic)
-                            .refunded(refunded)
-                            .refundedAmount(refundedAmount)
-                            .build();
-                }).collect(Collectors.toList());
-        // 前端数字 status：0已取消/1待付款/2待发货/3待收货/4待评价/5已完成/6退款中
-        Integer statusCode = toStatusCode(o.getStatus());
-        return MallOrderVO.builder()
-                .id(o.getId())
-                .orderNo(o.getOrderNo())
-                .status(o.getStatus())
-                .statusCode(statusCode)
-                .totalAmount(o.getTotalAmount())
-                .payAmount(o.getPayAmount())
-                .address(o.getAddress())
-                .consignee(o.getConsignee())
-                .phone(o.getPhone())
-                .payMethod(o.getPayMethod())
-                .remark(o.getRemark())
-                .pointsDeducted(o.getPointsDeducted())
-                .pointsAmount(o.getPointsAmount())
-                .createTime(o.getCreateTime() == null ? null : o.getCreateTime().toString())
-                .items(ivos)
-                .build();
+    private OrderViewAssembler viewAssembler() {
+        return new OrderViewAssembler(mallOrderItemMapper, spuMapper, afterSaleMapper);
     }
 
     /** 后端字符串状态 → 前端数字状态。 */
@@ -1067,27 +848,6 @@ public class OrderServiceImpl implements OrderService {
             }
         }
         return true;
-    }
-
-    /** 内部行对象：一次 for 循环的计算结果传给后续步骤，避免重复查询。 */
-    private static class OrderLine {
-        final Cart cart;
-        final Sku sku;
-        final Spu spu;
-        final int qty;
-        final BigDecimal price;
-        final BigDecimal subtotal;
-        final BigDecimal extraAmount;
-        final String serviceInfo;
-        OrderLine(Cart cart, Sku sku, Spu spu, int qty, BigDecimal price, BigDecimal subtotal, BigDecimal extraAmount) {
-            this(cart, sku, spu, qty, price, subtotal, extraAmount, null);
-        }
-        OrderLine(Cart cart, Sku sku, Spu spu, int qty, BigDecimal price, BigDecimal subtotal, BigDecimal extraAmount, String serviceInfo) {
-            this.cart = cart; this.sku = sku; this.spu = spu;
-            this.qty = qty; this.price = price; this.subtotal = subtotal;
-            this.extraAmount = extraAmount == null ? BigDecimal.ZERO : extraAmount;
-            this.serviceInfo = serviceInfo;
-        }
     }
 
     // ====================== 订单自动过期 ======================

@@ -51,9 +51,6 @@ public class PointsServiceImpl implements PointsService {
     private final UserMessageService userMessageService;
     private final AddressMapper addressMapper;
 
-    /** 积分默认过期天数 */
-    private static final int POINTS_EXPIRE_DAYS = 365;
-
     /** 积分抵扣汇率：100积分 = 1元 */
     private static final int POINTS_EXCHANGE_RATE = 100;
 
@@ -69,8 +66,8 @@ public class PointsServiceImpl implements PointsService {
      * @return 用户积分视图对象
      */
     public UserPointsVO getOrCreateUserPoints(Long userId) {
-        UserPoints up = ensureUserPoints(userId);
-        return toVO(up);
+        UserPoints up = ledger().ensureUserPoints(userId);
+        return PointsVoConverter.toVO(up);
     }
 
     @Override
@@ -90,7 +87,7 @@ public class PointsServiceImpl implements PointsService {
         List<PointsRecordVO> vos = new ArrayList<>();
         if (list != null) {
             for (PointsRecord r : list) {
-                vos.add(toRecordVO(r));
+                vos.add(PointsVoConverter.toRecordVO(r));
             }
         }
         return new PageResult((long) total, vos);
@@ -159,7 +156,7 @@ public class PointsServiceImpl implements PointsService {
         checkinRecordMapper.insert(record);
 
         // 发放积分
-        addUserPoints(userId, earnPoints, "CHECKIN", record.getId().toString(),
+        ledger().addUserPoints(userId, earnPoints, "CHECKIN", record.getId().toString(),
                 "每日签到 +" + earnPoints + "积分");
 
         log.info("[PointsService] 用户 {} 签到获得 {} 积分", userId, earnPoints);
@@ -236,13 +233,13 @@ public class PointsServiceImpl implements PointsService {
 
         if (points <= 0) return;
 
-        addUserPoints(userId, points, "ORDER", orderId.toString(),
+        ledger().addUserPoints(userId, points, "ORDER", orderId.toString(),
                 "下单获得 +" + points + "积分");
         log.info("[PointsService] 用户 {} 下单 {} 获得 {} 积分", userId, orderId, points);
 
         // 发送积分获得通知
         try {
-            String orderNo = getOrderNo(orderId);
+            String orderNo = ledger().getOrderNo(orderId);
             userMessageService.createMessage(userId, "POINTS_EARN",
                     "积分到账通知",
                     "您在订单 " + orderNo + " 的消费获得了 +" + points + "积分奖励",
@@ -278,7 +275,7 @@ public class PointsServiceImpl implements PointsService {
         }
 
         int earnPoints = rule.getEarnPoints();
-        addUserPoints(userId, earnPoints, "REVIEW", reviewId.toString(),
+        ledger().addUserPoints(userId, earnPoints, "REVIEW", reviewId.toString(),
                 "发表评价 +" + earnPoints + "积分");
         log.info("[PointsService] 用户 {} 评价 {} 获得 {} 积分", userId, reviewId, earnPoints);
     }
@@ -328,7 +325,7 @@ public class PointsServiceImpl implements PointsService {
                 .divide(BigDecimal.valueOf(POINTS_EXCHANGE_RATE), 2, java.math.RoundingMode.HALF_UP);
 
         // 4) 校验积分余额并冻结
-        UserPoints up = ensureUserPoints(userId);
+        UserPoints up = ledger().ensureUserPoints(userId);
         if (up.getAvailablePoints() < pointsToFreeze) {
             // 积分不足：用尽所有可用积分
             pointsToFreeze = up.getAvailablePoints();
@@ -597,9 +594,9 @@ public class PointsServiceImpl implements PointsService {
         refundPoints = Math.min(refundPoints, remainingRefundable);
 
         // 退还积分：直接 addUserPoints
-        String orderNo = getOrderNo(orderId);
+        String orderNo = ledger().getOrderNo(orderId);
 
-        addUserPoints(userId, refundPoints, "ORDER_REFUND", keyedBizId,
+        ledger().addUserPoints(userId, refundPoints, "ORDER_REFUND", keyedBizId,
                 "订单 " + orderNo + " 退款退还积分 +" + refundPoints + "（抵扣 ¥" + consumedAmount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + "，退款比例 " + refundRatio.multiply(BigDecimal.valueOf(100)).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString() + "%）");
 
         // 记录支付追溯
@@ -653,7 +650,7 @@ public class PointsServiceImpl implements PointsService {
         }
 
         // 扣减积分
-        deductUserPoints(userId, remaining, "ORDER_RECLAIM", orderId.toString(),
+        ledger().deductUserPoints(userId, remaining, "ORDER_RECLAIM", orderId.toString(),
                 "订单退款收回赠送积分 -" + remaining + "积分");
 
         log.info("[PointsService] 用户 {} 订单 {} 退款收回赠送积分 {} 积分（累计已收回 {}/{}）",
@@ -661,7 +658,7 @@ public class PointsServiceImpl implements PointsService {
 
         // 发送积分收回通知
         try {
-            String orderNo = getOrderNo(orderId);
+            String orderNo = ledger().getOrderNo(orderId);
             userMessageService.createMessage(userId, "POINTS_RECLAIM",
                     "积分收回通知",
                     "您的订单 " + orderNo + " 已退款，赠送的 " + remaining + "积分已收回",
@@ -686,7 +683,7 @@ public class PointsServiceImpl implements PointsService {
     public List<PointsProductVO> listProducts() {
         List<PointsProduct> list = pointsProductMapper.listOnSale();
         if (list == null) return new ArrayList<>();
-        return list.stream().map(this::toProductVO).collect(Collectors.toList());
+        return list.stream().map(PointsVoConverter::toProductVO).collect(Collectors.toList());
     }
 
     @Override
@@ -719,7 +716,7 @@ public class PointsServiceImpl implements PointsService {
         }
 
         // 检查积分是否足够
-        UserPoints up = ensureUserPoints(userId);
+        UserPoints up = ledger().ensureUserPoints(userId);
         if (up.getAvailablePoints() < product.getPointsPrice()) {
             throw new BaseException("积分不足，当前可用积分: " + up.getAvailablePoints());
         }
@@ -731,7 +728,7 @@ public class PointsServiceImpl implements PointsService {
         }
 
         // 扣积分
-        deductUserPoints(userId, product.getPointsPrice(), "REDEEM", product.getId().toString(),
+        ledger().deductUserPoints(userId, product.getPointsPrice(), "REDEEM", product.getId().toString(),
                 "兑换「" + product.getName() + "」-" + product.getPointsPrice() + "积分");
 
         // 创建兑换记录
@@ -749,7 +746,7 @@ public class PointsServiceImpl implements PointsService {
         // 如果是优惠券类型，自动发放
         Long userCouponId = null;
         if ("COUPON".equals(product.getProductType()) && product.getCouponId() != null) {
-            userCouponId = grantCoupon(userId, product.getCouponId());
+            userCouponId = ledger().grantCoupon(userId, product.getCouponId());
             pointsRedemptionMapper.updateStatus(redemption.getId(), 2, userCouponId);
         }
 
@@ -797,9 +794,9 @@ public class PointsServiceImpl implements PointsService {
         }
 
         if (delta > 0) {
-            addUserPoints(dto.getUserId(), delta, "ADMIN", null, desc + " 设置为 " + targetPoints + "（+" + delta + "）");
+            ledger().addUserPoints(dto.getUserId(), delta, "ADMIN", null, desc + " 设置为 " + targetPoints + "（+" + delta + "）");
         } else {
-            deductUserPoints(dto.getUserId(), Math.abs(delta), "ADMIN", null, desc + " 设置为 " + targetPoints + "（" + delta + "）");
+            ledger().deductUserPoints(dto.getUserId(), Math.abs(delta), "ADMIN", null, desc + " 设置为 " + targetPoints + "（" + delta + "）");
         }
         log.info("[PointsService] 管理员调整用户 {} 积分：{} → {}（{}）", dto.getUserId(), currentBalance, targetPoints, delta);
     }
@@ -862,7 +859,7 @@ public class PointsServiceImpl implements PointsService {
         List<PointsProductVO> vos = new ArrayList<>();
         if (list != null) {
             for (PointsProduct p : list) {
-                vos.add(toProductVO(p));
+                vos.add(PointsVoConverter.toProductVO(p));
             }
         }
         return new PageResult((long) total, vos);
@@ -925,7 +922,7 @@ public class PointsServiceImpl implements PointsService {
      */
     public PointsProductVO getProductById(Long id) {
         PointsProduct p = pointsProductMapper.getById(id);
-        return p != null ? toProductVO(p) : null;
+        return p != null ? PointsVoConverter.toProductVO(p) : null;
     }
 
     // ================================================================
@@ -994,171 +991,7 @@ public class PointsServiceImpl implements PointsService {
     // 内部工具方法
     // ================================================================
 
-    /** 安全获取订单号，失败返回 "订单#id"（仅影响展示文案，非资损点，debug 级即可）。 */
-    private String getOrderNo(Long orderId) {
-        try {
-            MallOrder order = mallOrderMapper.getById(orderId);
-            if (order != null && order.getOrderNo() != null) return order.getOrderNo();
-        } catch (Exception e) {
-            log.debug("[PointsService] 查询订单号失败，使用兜底展示名: orderId={}, err={}", orderId, e.getMessage());
-        }
-        return "订单#" + orderId;
-    }
-
-    private UserPoints ensureUserPoints(Long userId) {
-        UserPoints up = userPointsMapper.getByUserId(userId);
-        if (up == null) {
-            up = UserPoints.builder()
-                    .userId(userId)
-                    .totalPoints(0)
-                    .availablePoints(0)
-                    .frozenPoints(0)
-                    .totalEarned(0)
-                    .totalSpent(0)
-                    .version(0)
-                    .createTime(LocalDateTime.now())
-                    .updateTime(LocalDateTime.now())
-                    .build();
-            userPointsMapper.insert(up);
-            up = userPointsMapper.getByUserId(userId);
-        }
-        return up;
-    }
-
-    /** 发放积分 */
-    private void addUserPoints(Long userId, int points, String bizType, String bizId, String description) {
-        UserPoints up = ensureUserPoints(userId);
-        int result = userPointsMapper.addPointsAtomic(userId, points);
-        if (result == 0) {
-            throw new BaseException("积分变动失败，请稍后重试");
-        }
-
-        userPointsMapper.addTotalEarned(userId, points);
-
-        up = userPointsMapper.getByUserId(userId);
-        LocalDate expiredTime = LocalDate.now().plusDays(POINTS_EXPIRE_DAYS);
-
-        PointsRecord record = PointsRecord.builder()
-                .userId(userId)
-                .type(1)
-                .points(points)
-                .balanceAfter(up.getAvailablePoints())
-                .bizType(bizType)
-                .bizId(bizId)
-                .description(description)
-                .expiredTime(expiredTime)
-                .createTime(LocalDateTime.now())
-                .build();
-        pointsRecordMapper.insert(record);
-    }
-
-    /** 扣减积分 */
-    private void deductUserPoints(Long userId, int points, String bizType, String bizId, String description) {
-        UserPoints up = ensureUserPoints(userId);
-        if (up.getAvailablePoints() < points) {
-            throw new BaseException("积分不足");
-        }
-
-        int result = userPointsMapper.deductPointsAtomic(userId, points);
-        if (result == 0) {
-            throw new BaseException("积分扣减失败，请稍后重试");
-        }
-
-        userPointsMapper.addTotalSpent(userId, points);
-
-        up = userPointsMapper.getByUserId(userId);
-        PointsRecord record = PointsRecord.builder()
-                .userId(userId)
-                .type(2)
-                .points(-points)
-                .balanceAfter(up.getAvailablePoints())
-                .bizType(bizType)
-                .bizId(bizId)
-                .description(description)
-                .createTime(LocalDateTime.now())
-                .build();
-        pointsRecordMapper.insert(record);
-    }
-
-    /** 发放优惠券 */
-    private Long grantCoupon(Long userId, Long couponId) {
-        Coupon coupon = couponMapper.getCouponById(couponId);
-        if (coupon == null || coupon.getStatus() != 1) {
-            throw new BaseException("关联优惠券不可用");
-        }
-        if (coupon.getReceivedCount() >= coupon.getTotalCount()) {
-            throw new BaseException("关联优惠券已领完");
-        }
-
-        couponMapper.incrReceivedCount(couponId);
-
-        UserCoupon uc = new UserCoupon();
-        uc.setUserId(userId);
-        uc.setCouponId(couponId);
-        uc.setStatus(1);
-        uc.setCreateTime(LocalDateTime.now());
-        uc.setCreateUser(userId);
-        uc.setUpdateTime(LocalDateTime.now());
-        uc.setUpdateUser(userId);
-        couponMapper.insertUserCoupon(uc);
-
-        log.info("[PointsService] 积分兑换发放优惠券，用户 {} couponId {}", userId, couponId);
-        return uc.getId();
-    }
-
-    // ================================================================
-    // VO 转换
-    // ================================================================
-
-    private UserPointsVO toVO(UserPoints up) {
-        if (up == null) return null;
-        return UserPointsVO.builder()
-                .id(up.getId())
-                .totalPoints(up.getTotalPoints() != null ? up.getTotalPoints() : 0)
-                .availablePoints(up.getAvailablePoints() != null ? up.getAvailablePoints() : 0)
-                .frozenPoints(up.getFrozenPoints() != null ? up.getFrozenPoints() : 0)
-                .totalEarned(up.getTotalEarned() != null ? up.getTotalEarned() : 0)
-                .totalSpent(up.getTotalSpent() != null ? up.getTotalSpent() : 0)
-                .exchangeRate(POINTS_EXCHANGE_RATE)
-                .build();
-    }
-
-    private static final String[] RECORD_TYPE_TEXT = {"", "获得", "消费", "过期", "调整"};
-
-    private PointsRecordVO toRecordVO(PointsRecord r) {
-        String typeText = (r.getType() != null && r.getType() >= 1 && r.getType() <= 4)
-                ? RECORD_TYPE_TEXT[r.getType()] : "未知";
-        return PointsRecordVO.builder()
-                .id(r.getId())
-                .type(r.getType())
-                .typeText(typeText)
-                .points(r.getPoints())
-                .balanceAfter(r.getBalanceAfter())
-                .bizType(r.getBizType())
-                .description(r.getDescription())
-                .expiredTime(r.getExpiredTime() != null ? r.getExpiredTime().toString() : null)
-                .createTime(r.getCreateTime() != null ? r.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : null)
-                .build();
-    }
-
-    private static final String[] PRODUCT_TYPE_TEXT = {"", "优惠券", "实物"};
-
-    private PointsProductVO toProductVO(PointsProduct p) {
-        String typeText = "COUPON".equals(p.getProductType()) ? "优惠券" :
-                "PHYSICAL".equals(p.getProductType()) ? "实物" : p.getProductType();
-        return PointsProductVO.builder()
-                .id(p.getId())
-                .name(p.getName())
-                .productType(p.getProductType())
-                .productTypeText(typeText)
-                .pointsPrice(p.getPointsPrice())
-                .stock(p.getStock())
-                .imageUrl(p.getImageUrl())
-                .description(p.getDescription())
-                .couponId(p.getCouponId())
-                .status(p.getStatus())
-                .sortOrder(p.getSortOrder())
-                .createTime(p.getCreateTime() != null ? p.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : null)
-                .build();
+    private PointsLedgerSupport ledger() {
+        return new PointsLedgerSupport(userPointsMapper, pointsRecordMapper, mallOrderMapper, couponMapper);
     }
 }
