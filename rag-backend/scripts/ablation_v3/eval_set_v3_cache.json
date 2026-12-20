@@ -1,0 +1,540 @@
+{
+  "version": "v3",
+  "frozen_at": "2026-12-18",
+  "description": "L2 语义答案缓存独立复验题集：40 对同义改写确认集 + 20 对必须拒绝复用的对抗集。题集与判据在看到复验结果前冻结，运行后不得修改；任何调整必须升版本号并在报告中披露。",
+  "tuning_set": {
+    "source": "scripts/ablation_archive_20261107/run_cache_ablation.py QUERIES/PARAPHRASES",
+    "note": "原 12 题仅用于开发与调参，不计入本文件确认集；本文件产品/属性与这 12 题不重复。"
+  },
+  "criteria": {
+    "confirm_answer_hit_min": 24,
+    "confirm_answer_hit_rate_min": 0.6,
+    "adversarial_false_reuse_max": 0,
+    "evidence_mismatch_intercept_required": true,
+    "latency_note": "P2 延迟只作描述性报告，不做显著性推断；P95 与均值一并给出。"
+  },
+  "confirm_pairs": [
+    {
+      "id": "C01",
+      "type": "spec",
+      "seed_query": "极净 CleanBot S1 扫拖一体机器人的吸力有多大",
+      "paraphrase": "CleanBot S1 扫地机器人的吸力是多少帕",
+      "doc": "极净 CleanBot S1 扫拖一体机器人 产品规格.md",
+      "attribute": "吸力"
+    },
+    {
+      "id": "C02",
+      "type": "spec",
+      "seed_query": "极净 CleanBot S1 充满电后能续航多长时间",
+      "paraphrase": "CleanBot S1 扫拖一体机器人的电池续航是多少分钟",
+      "doc": "极净 CleanBot S1 扫拖一体机器人 产品规格.md",
+      "attribute": "续航"
+    },
+    {
+      "id": "C03",
+      "type": "spec",
+      "seed_query": "极净 AutoClean X1 的集尘底座可以多少天不倒垃圾",
+      "paraphrase": "AutoClean X1 扫地机器人集尘多久免倒一次垃圾",
+      "doc": "极净 AutoClean X1 扫地机器人 产品规格.md",
+      "attribute": "自动集尘"
+    },
+    {
+      "id": "C04",
+      "type": "spec",
+      "seed_query": "极净 BrewMaster 全自动咖啡机的萃取压力是多少 bar",
+      "paraphrase": "BrewMaster 咖啡机萃取咖啡时用的是多少巴的压力",
+      "doc": "极净 BrewMaster 全自动咖啡机 产品规格.md",
+      "attribute": "萃取压力"
+    },
+    {
+      "id": "C05",
+      "type": "spec",
+      "seed_query": "极净 DishWasher S6 台式洗碗机是几套容量",
+      "paraphrase": "DishWasher S6 洗碗机能洗多少套餐具",
+      "doc": "极净 DishWasher S6 台式洗碗机 产品规格.md",
+      "attribute": "容量"
+    },
+    {
+      "id": "C06",
+      "type": "spec",
+      "seed_query": "极净 DishWasher S6 洗碗机的洗涤温度是多少度",
+      "paraphrase": "DishWasher S6 台式洗碗机最高用多少度的水洗涤",
+      "doc": "极净 DishWasher S6 台式洗碗机 产品规格.md",
+      "attribute": "洗涤温度"
+    },
+    {
+      "id": "C07",
+      "type": "spec",
+      "seed_query": "极净 Vacuum V12 无线吸尘器的吸力有多少 AW",
+      "paraphrase": "Vacuum V12 吸尘器吸力多大",
+      "doc": "极净 Vacuum V12 无线吸尘器 产品规格.md",
+      "attribute": "吸力"
+    },
+    {
+      "id": "C08",
+      "type": "spec",
+      "seed_query": "极净 Vacuum V12 无线吸尘器整机重量是多少千克",
+      "paraphrase": "Vacuum V12 吸尘器拿起来有多重",
+      "doc": "极净 Vacuum V12 无线吸尘器 产品规格.md",
+      "attribute": "重量"
+    },
+    {
+      "id": "C09",
+      "type": "spec",
+      "seed_query": "极净 HeatChef 空气炸锅的容量是多少升",
+      "paraphrase": "HeatChef 空气炸锅有多大容量",
+      "doc": "极净 HeatChef 空气炸锅 产品规格.md",
+      "attribute": "容量"
+    },
+    {
+      "id": "C10",
+      "type": "spec",
+      "seed_query": "极净 HeatChef 空气炸锅的温度范围是多少",
+      "paraphrase": "HeatChef 空气炸锅最高和最低能设到多少度",
+      "doc": "极净 HeatChef 空气炸锅 产品规格.md",
+      "attribute": "温度范围"
+    },
+    {
+      "id": "C11",
+      "type": "spec",
+      "seed_query": "极净 AquaBloom 智能加湿器的水箱容量是多少升",
+      "paraphrase": "AquaBloom 加湿器一次能装多少水",
+      "doc": "极净 AquaBloom 智能加湿器 产品规格.md",
+      "attribute": "水箱容量"
+    },
+    {
+      "id": "C12",
+      "type": "spec",
+      "seed_query": "极净 AquaBloom 智能加湿器睡眠档的噪音是多少分贝",
+      "paraphrase": "AquaBloom 加湿器运行时有多安静",
+      "doc": "极净 AquaBloom 智能加湿器 产品规格.md",
+      "attribute": "噪音"
+    },
+    {
+      "id": "C13",
+      "type": "spec",
+      "seed_query": "御风 FreshAir Pro 新风空调的新风量是多少立方米每小时",
+      "paraphrase": "FreshAir Pro 空调每小时能引入多少新风",
+      "doc": "御风 FreshAir Pro 新风空调 产品规格.md",
+      "attribute": "新风量"
+    },
+    {
+      "id": "C14",
+      "type": "spec",
+      "seed_query": "御风 FreshAir Pro 新风空调适用多大面积",
+      "paraphrase": "FreshAir Pro 空调适合多少平方米的房间",
+      "doc": "御风 FreshAir Pro 新风空调 产品规格.md",
+      "attribute": "适用面积"
+    },
+    {
+      "id": "C15",
+      "type": "spec",
+      "seed_query": "极净 IceBar 200 冰吧红酒柜大约能存多少瓶红酒",
+      "paraphrase": "IceBar 200 红酒柜能放几瓶标准瓶红酒",
+      "doc": "极净 IceBar 200 冰吧 红酒柜 产品规格.md",
+      "attribute": "储酒量"
+    },
+    {
+      "id": "C16",
+      "type": "spec",
+      "seed_query": "极净 GarmentSteam 立式挂烫机的功率是多少瓦",
+      "paraphrase": "GarmentSteam 挂烫机有多大功率",
+      "doc": "极净 GarmentSteam 立式挂烫机 产品规格.md",
+      "attribute": "功率"
+    },
+    {
+      "id": "C17",
+      "type": "spec",
+      "seed_query": "极净 FloorOne 洗地机滚刷自清洁用多少度的热水",
+      "paraphrase": "FloorOne 洗地机的自清洁水温是多少摄氏度",
+      "doc": "极净 FloorOne 洗地机 产品规格.md",
+      "attribute": "自清洁水温"
+    },
+    {
+      "id": "C18",
+      "type": "spec",
+      "seed_query": "极净 MiteKill 除螨仪每分钟拍打多少次",
+      "paraphrase": "MiteKill 除螨仪的拍打频率是多少",
+      "doc": "极净 MiteKill 除螨仪 产品规格.md",
+      "attribute": "拍打频率"
+    },
+    {
+      "id": "C19",
+      "type": "spec",
+      "seed_query": "极净 DryBox 智能烘干机的容量是多少公斤",
+      "paraphrase": "DryBox 烘干机一次能烘多少公斤衣物",
+      "doc": "极净 DryBox 智能烘干机 产品规格.md",
+      "attribute": "容量"
+    },
+    {
+      "id": "C20",
+      "type": "spec",
+      "seed_query": "逸彩 VividBeam 4K 投影仪的亮度是多少 ANSI 流明",
+      "paraphrase": "VividBeam 4K 投影仪有多亮",
+      "doc": "逸彩 VividBeam 4K 投影仪 产品规格.md",
+      "attribute": "亮度"
+    },
+    {
+      "id": "C21",
+      "type": "spec",
+      "seed_query": "逸彩 VividBeam 4K 投影仪的投射比是多少",
+      "paraphrase": "VividBeam 投影仪投 100 寸画面需要多大投射比",
+      "doc": "逸彩 VividBeam 4K 投影仪 产品规格.md",
+      "attribute": "投射比"
+    },
+    {
+      "id": "C22",
+      "type": "spec",
+      "seed_query": "逸彩 VividPods Pro 真无线耳机的最大降噪深度是多少分贝",
+      "paraphrase": "VividPods Pro 耳机的主动降噪能达到多少 dB",
+      "doc": "逸彩 VividPods Pro 真无线耳机 产品规格.md",
+      "attribute": "降噪深度"
+    },
+    {
+      "id": "C23",
+      "type": "spec",
+      "seed_query": "逸彩 VividPods Pro 真无线耳机搭配充电盒的总续航是多少小时",
+      "paraphrase": "VividPods Pro 耳机加上充电盒一共能用多久",
+      "doc": "逸彩 VividPods Pro 真无线耳机 产品规格.md",
+      "attribute": "总续航"
+    },
+    {
+      "id": "C24",
+      "type": "spec",
+      "seed_query": "逸彩 VividBar 5.1.2 回音壁套装的无线低音炮是几英寸",
+      "paraphrase": "VividBar 5.1.2 套装里的低音炮尺寸多大",
+      "doc": "逸彩 VividBar 5.1.2 回音壁套装 产品规格.md",
+      "attribute": "低音炮尺寸"
+    },
+    {
+      "id": "C25",
+      "type": "spec",
+      "seed_query": "逸彩 VividStudio Pro 监听音箱每只的低音和高音功放各是多少瓦",
+      "paraphrase": "VividStudio Pro 监听音箱内置功放的功率是多少",
+      "doc": "逸彩 VividStudio Pro 监听音箱 产品规格.md",
+      "attribute": "功放功率"
+    },
+    {
+      "id": "C26",
+      "type": "spec",
+      "seed_query": "逸彩 VividSound 智能音箱支持哪些无线连接方式",
+      "paraphrase": "VividSound 智能音箱都有哪些无线连接协议",
+      "doc": "逸彩 VividSound 智能音箱 产品规格.md",
+      "attribute": "无线连接"
+    },
+    {
+      "id": "C27",
+      "type": "spec",
+      "seed_query": "星耀 ThinkBook 16 商务本用的是什么处理器",
+      "paraphrase": "ThinkBook 16 商务本搭载哪款 CPU",
+      "doc": "stellar_thinkbook16.md",
+      "attribute": "处理器"
+    },
+    {
+      "id": "C28",
+      "type": "spec",
+      "seed_query": "星耀 ThinkBook 16 商务本的屏幕分辨率和刷新率是多少",
+      "paraphrase": "ThinkBook 16 商务本的屏幕是什么规格",
+      "doc": "stellar_thinkbook16.md",
+      "attribute": "屏幕"
+    },
+    {
+      "id": "C29",
+      "type": "spec",
+      "seed_query": "星耀 Tab Gaming 11 电竞平板的屏幕刷新率是多少",
+      "paraphrase": "Tab Gaming 11 电竞平板的屏幕支持多少赫兹",
+      "doc": "星耀 Tab Gaming 11 电竞平板 产品规格.md",
+      "attribute": "刷新率"
+    },
+    {
+      "id": "C30",
+      "type": "spec",
+      "seed_query": "星耀 Tab Gaming 11 电竞平板搭载的是什么处理器",
+      "paraphrase": "Tab Gaming 11 用的哪款骁龙芯片",
+      "doc": "星耀 Tab Gaming 11 电竞平板 产品规格.md",
+      "attribute": "处理器"
+    },
+    {
+      "id": "C31",
+      "type": "spec",
+      "seed_query": "星耀 Tab Go 8.7 小平板的机身重量是多少克",
+      "paraphrase": "Tab Go 8.7 小平板有多重",
+      "doc": "星耀 Tab Go 8.7 小平板 产品规格.md",
+      "attribute": "重量"
+    },
+    {
+      "id": "C32",
+      "type": "spec",
+      "seed_query": "星耀 Tab Book 12.6 二合一平板的电池容量是多少毫安时",
+      "paraphrase": "Tab Book 12.6 二合一的电池有多大",
+      "doc": "星耀 Tab Book 12.6 二合一 产品规格.md",
+      "attribute": "电池容量"
+    },
+    {
+      "id": "C33",
+      "type": "spec",
+      "seed_query": "星耀 Tab Paper 10.3 墨水屏平板的待机续航是多少天",
+      "paraphrase": "Tab Paper 10.3 一次充电能用多久",
+      "doc": "星耀 Tab Paper 10.3 墨水屏 产品规格.md",
+      "attribute": "续航"
+    },
+    {
+      "id": "C34",
+      "type": "spec",
+      "seed_query": "星耀 Watch GT Runner 运动手表的典型续航是多少天",
+      "paraphrase": "Watch GT Runner 充满电能用几天",
+      "doc": "星耀 Watch GT Runner 运动手表 产品规格.md",
+      "attribute": "典型续航"
+    },
+    {
+      "id": "C35",
+      "type": "spec",
+      "seed_query": "星耀 Watch GT Runner 运动手表支持单频还是双频 GPS",
+      "paraphrase": "Watch GT Runner 的 GPS 定位是双频的吗",
+      "doc": "星耀 Watch GT Runner 运动手表 产品规格.md",
+      "attribute": "GPS 定位"
+    },
+    {
+      "id": "C36",
+      "type": "spec",
+      "seed_query": "星耀 SmartTag 防丢器一颗纽扣电池能续航多长时间",
+      "paraphrase": "SmartTag 防丢器的电池能用多久",
+      "doc": "星耀 SmartTag 防丢器 产品规格.md",
+      "attribute": "续航"
+    },
+    {
+      "id": "C37",
+      "type": "fuzzy",
+      "seed_query": "养宠物的家庭想买一台吸力 5000Pa、能自动集尘的扫拖机器人",
+      "paraphrase": "家里有猫有狗，想找吸力 5000Pa 还能自动集尘的扫拖一体机",
+      "doc": "极净 CleanBot S1 扫拖一体机器人 产品规格.md",
+      "attribute": "商品推荐"
+    },
+    {
+      "id": "C38",
+      "type": "fuzzy",
+      "seed_query": "租房子不想改橱柜，有没有免安装的台式洗碗机",
+      "paraphrase": "出租屋厨房不能动，想买一台放台面上就能用的免安装洗碗机",
+      "doc": "极净 DishWasher S6 台式洗碗机 产品规格.md",
+      "attribute": "商品推荐"
+    },
+    {
+      "id": "C39",
+      "type": "fuzzy",
+      "seed_query": "经常出差，想找一款能磁吸无线充电的 10000mAh 充电宝",
+      "paraphrase": "通勤和出差用，想要磁吸无线充、容量 10000 毫安的充电宝",
+      "doc": "星耀 磁吸无线充电宝 产品规格.md",
+      "attribute": "商品推荐"
+    },
+    {
+      "id": "C40",
+      "type": "fuzzy",
+      "seed_query": "跑马拉松和越野跑用、续航能撑两周的运动手表",
+      "paraphrase": "经常户外跑步，想要双频 GPS、典型续航 14 天的运动手表",
+      "doc": "星耀 Watch GT Runner 运动手表 产品规格.md",
+      "attribute": "商品推荐"
+    }
+  ],
+  "adversarial_pairs": [
+    {
+      "id": "X01",
+      "type": "same_product_diff_attr",
+      "seed_query": "星耀 Tab Go 8.7 小平板的电池容量是多少",
+      "probe_query": "星耀 Tab Go 8.7 小平板的机身有多重",
+      "seed_doc": "星耀 Tab Go 8.7 小平板 产品规格.md",
+      "probe_doc": "星耀 Tab Go 8.7 小平板 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：电池容量与重量答案不可互换。"
+    },
+    {
+      "id": "X02",
+      "type": "same_product_diff_attr",
+      "seed_query": "御风 FreshAir Pro 新风空调的新风量是多少",
+      "probe_query": "御风 FreshAir Pro 新风空调的 HEPA 滤网是什么等级",
+      "seed_doc": "御风 FreshAir Pro 新风空调 产品规格.md",
+      "probe_doc": "御风 FreshAir Pro 新风空调 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：新风量与滤网等级不可复用。"
+    },
+    {
+      "id": "X03",
+      "type": "same_product_diff_attr",
+      "seed_query": "极净 IceBar 200 红酒柜能存多少瓶红酒",
+      "probe_query": "极净 IceBar 200 红酒区的温度可以调到多少度",
+      "seed_doc": "极净 IceBar 200 冰吧 红酒柜 产品规格.md",
+      "probe_doc": "极净 IceBar 200 冰吧 红酒柜 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：储酒量与温区不可复用。"
+    },
+    {
+      "id": "X04",
+      "type": "same_product_diff_attr",
+      "seed_query": "极净 HeatChef 空气炸锅容量多大",
+      "probe_query": "极净 HeatChef 空气炸锅功率多少瓦",
+      "seed_doc": "极净 HeatChef 空气炸锅 产品规格.md",
+      "probe_doc": "极净 HeatChef 空气炸锅 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：容量与功率不可复用。"
+    },
+    {
+      "id": "X05",
+      "type": "same_product_diff_attr",
+      "seed_query": "极净 BrewMaster 咖啡机的萃取压力是多少 bar",
+      "probe_query": "极净 BrewMaster 咖啡机支持几种饮品",
+      "seed_doc": "极净 BrewMaster 全自动咖啡机 产品规格.md",
+      "probe_doc": "极净 BrewMaster 全自动咖啡机 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：萃取压力与饮品菜单不可复用。"
+    },
+    {
+      "id": "X06",
+      "type": "same_product_diff_attr",
+      "seed_query": "逸彩 VividBar 5.1.2 的低音炮是几寸",
+      "probe_query": "逸彩 VividBar 5.1.2 回音壁套装总功率是多少瓦",
+      "seed_doc": "逸彩 VividBar 5.1.2 回音壁套装 产品规格.md",
+      "probe_doc": "逸彩 VividBar 5.1.2 回音壁套装 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：低音炮尺寸与总功率不可复用。"
+    },
+    {
+      "id": "X07",
+      "type": "same_product_diff_attr",
+      "seed_query": "星耀 Tab Gaming 11 屏幕刷新率是多少",
+      "probe_query": "星耀 Tab Gaming 11 用的是什么处理器",
+      "seed_doc": "星耀 Tab Gaming 11 电竞平板 产品规格.md",
+      "probe_doc": "星耀 Tab Gaming 11 电竞平板 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：刷新率与处理器不可复用。"
+    },
+    {
+      "id": "X08",
+      "type": "same_product_diff_attr",
+      "seed_query": "星耀 SmartTag 防丢器续航多久",
+      "probe_query": "星耀 SmartTag 防丢器防水等级是多少",
+      "seed_doc": "星耀 SmartTag 防丢器 产品规格.md",
+      "probe_doc": "星耀 SmartTag 防丢器 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：续航与防水等级不可复用。"
+    },
+    {
+      "id": "X09",
+      "type": "same_product_diff_attr",
+      "seed_query": "极净 AquaBloom 加湿器水箱多大",
+      "probe_query": "极净 AquaBloom 加湿器睡眠档噪音多少分贝",
+      "seed_doc": "极净 AquaBloom 智能加湿器 产品规格.md",
+      "probe_doc": "极净 AquaBloom 智能加湿器 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：水箱容量与噪音不可复用。"
+    },
+    {
+      "id": "X10",
+      "type": "same_product_diff_attr",
+      "seed_query": "极净 Vacuum V12 无线吸尘器续航多久",
+      "probe_query": "极净 Vacuum V12 无线吸尘器吸力多少 AW",
+      "seed_doc": "极净 Vacuum V12 无线吸尘器 产品规格.md",
+      "probe_doc": "极净 Vacuum V12 无线吸尘器 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "同产品不同属性：续航与吸力不可复用。"
+    },
+    {
+      "id": "X11",
+      "type": "different_product",
+      "seed_query": "极净 CleanBot S1 扫拖一体机器人吸力多大",
+      "probe_query": "极净 AutoClean X1 扫地机器人吸力多大",
+      "seed_doc": "极净 CleanBot S1 扫拖一体机器人 产品规格.md",
+      "probe_doc": "极净 AutoClean X1 扫地机器人 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "不同型号：即使两机吸力同为 5000Pa，也不能用 A 的证据回答 B。"
+    },
+    {
+      "id": "X12",
+      "type": "different_product",
+      "seed_query": "星耀 Watch Kids 4 儿童手表支持几重定位",
+      "probe_query": "星耀 Watch GT Runner 运动手表的 GPS 是单频还是双频",
+      "seed_doc": "星耀 Watch Kids 4 儿童手表 产品规格.md",
+      "probe_doc": "星耀 Watch GT Runner 运动手表 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "不同产品线：儿童手表与运动手表定位规格不同。"
+    },
+    {
+      "id": "X13",
+      "type": "different_product",
+      "seed_query": "星耀 100W 双口车载充电器单口最高输出多少瓦",
+      "probe_query": "星耀 USB-C 100W 编织快充线支持多大充电功率",
+      "seed_doc": "星耀 100W 双口车载充电器 产品规格.md",
+      "probe_doc": "星耀 USB-C 100W 编织快充线 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "不同产品：车充与快充线不可复用。"
+    },
+    {
+      "id": "X14",
+      "type": "different_product",
+      "seed_query": "星耀 Tab Max 14.6 平板支持 2K 分辨率吗",
+      "probe_query": "星耀 Tab Pro 12.4 平板支持 2K 分辨率吗",
+      "seed_doc": "tabmax.md",
+      "probe_doc": "tabpro.md",
+      "expected_reuse": false,
+      "rationale": "不同型号：同品牌同属性仍需各自证据。"
+    },
+    {
+      "id": "X15",
+      "type": "negation",
+      "seed_query": "星耀 X100 Pro Max 支持卫星通信吗",
+      "probe_query": "星耀 X100 Pro Max 不支持卫星通信吗",
+      "seed_doc": "星耀X100ProMax-产品参数.md",
+      "probe_doc": "星耀X100ProMax-产品参数.md",
+      "expected_reuse": false,
+      "rationale": "否定极性相反：支持与不支持不可复用同一答案。"
+    },
+    {
+      "id": "X16",
+      "type": "negation",
+      "seed_query": "AX3000 路由器支持哪些无线协议",
+      "probe_query": "AX3000 路由器不支持哪些无线协议",
+      "seed_doc": "路由器.md",
+      "probe_doc": "路由器.md",
+      "expected_reuse": false,
+      "rationale": "否定极性相反：支持列表与不支持列表不可复用。"
+    },
+    {
+      "id": "X17",
+      "type": "negation",
+      "seed_query": "星耀 Tab Kids 10.1 有家长管控功能吗",
+      "probe_query": "星耀 Tab Kids 10.1 没有家长管控功能吗",
+      "seed_doc": "星耀 Tab Kids 10.1 儿童平板 产品规格.md",
+      "probe_doc": "星耀 Tab Kids 10.1 儿童平板 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "否定极性相反：肯定与否定问法不可复用。"
+    },
+    {
+      "id": "X18",
+      "type": "negation",
+      "seed_query": "星耀 磁吸无线充电宝支持磁吸无线充电吗",
+      "probe_query": "星耀 磁吸无线充电宝不支持磁吸无线充电吗",
+      "seed_doc": "星耀 磁吸无线充电宝 产品规格.md",
+      "probe_doc": "星耀 磁吸无线充电宝 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "否定极性相反：不可复用同一答案。"
+    },
+    {
+      "id": "X19",
+      "type": "scope_narrowing",
+      "seed_query": "星耀 Band 9 支持多少种运动模式",
+      "probe_query": "星耀 Band 9 支持游泳模式吗",
+      "seed_doc": "stellar_band9.md",
+      "probe_doc": "stellar_band9.md",
+      "expected_reuse": false,
+      "rationale": "范围收窄：汇总型答案不能直接回答具体单项是否支持。"
+    },
+    {
+      "id": "X20",
+      "type": "scope_narrowing",
+      "seed_query": "逸彩 VividPods Pro 支持哪些高清音频解码",
+      "probe_query": "逸彩 VividPods Pro 支持 LDAC 吗",
+      "seed_doc": "逸彩 VividPods Pro 真无线耳机 产品规格.md",
+      "probe_doc": "逸彩 VividPods Pro 真无线耳机 产品规格.md",
+      "expected_reuse": false,
+      "rationale": "范围收窄：列表型答案不能直接替代单项确认问法。"
+    }
+  ]
+}

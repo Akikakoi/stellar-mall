@@ -1,0 +1,260 @@
+{
+  "version": "v3",
+  "frozen_at": "2026-12-20",
+  "description": "Query Rewrite 30 题多轮端到端复验题集：与 eval_set_v3_rewrite.json 的 R01–R30 题干、上下文、相关文档完全一致，仅补充 judge 评分用 reference（事实逐条对照产品文档）；不改原检索层题集或其产物指纹。",
+  "criteria": {
+    "n": 30,
+    "repeats": 2,
+    "judge_votes": 3,
+    "judge_aggregation": "median",
+    "paired_bootstrap_iterations": 5000,
+    "seed": 20261219,
+    "score_scale": "0-5 integer",
+    "primary_comparison": "full(rewrite on, rerank on) - no_rewrite(rewrite off, rerank on)",
+    "report_item_level_and_paired_ci": true,
+    "note": "冻结后不增删改题；reference 仅由知识库产品文档摘录，不引入外部事实。"
+  },
+  "queries": [
+    {
+      "id": "R01",
+      "type": "multi_turn_kb",
+      "context": "极净 CleanBot S1 扫地机器人多少钱",
+      "query": "它的吸力有多大，能自动集尘吗",
+      "reference": "极净 CleanBot S1 吸力 5000Pa 四档可调；支持自动集尘，配 3L 自动集尘袋（400ml 尘盒）。",
+      "relevant": ["极净 CleanBot S1 扫拖一体机器人 产品规格.md"]
+    },
+    {
+      "id": "R02",
+      "type": "multi_turn_kb",
+      "context": "AutoClean X1 和别的扫地机比怎么样",
+      "query": "这台多久不用倒垃圾",
+      "reference": "极净 AutoClean X1 配自动集尘底座，可 60 天免倒垃圾。",
+      "relevant": ["极净 AutoClean X1 扫地机器人 产品规格.md"]
+    },
+    {
+      "id": "R03",
+      "type": "multi_turn_kb",
+      "context": "租房的厨房很小，想买一台洗碗机",
+      "query": "有免安装的台式款吗，能洗几套",
+      "reference": "极净 DishWasher S6 是台式免安装设计，放上台面接好进排水即可使用；详情标称 6 套容量，SKU 表同时列出 6 套（¥2999）与 8 套（¥3499）两个版本（文档内部规格口径不完全一致），均符合“免安装台式款”。",
+      "reference_note": "2026-12-20 复测发现产品文档详情写 6 套而 SKU 表含 6 套/8 套两版；原 reference 只写 6 套导致 judge 把 SKU 中的 8 套判为编造，现补全并标注冲突。",
+      "relevant": ["极净 DishWasher S6 台式洗碗机 产品规格.md"]
+    },
+    {
+      "id": "R04",
+      "type": "multi_turn_kb",
+      "context": "极净 Vacuum V12 无线吸尘器好用吗",
+      "query": "它吸力和续航怎么样，重不重",
+      "reference": "极净 Vacuum V12 吸力 150AW，续航 60 分钟，整机重 1.5kg。",
+      "relevant": ["极净 Vacuum V12 无线吸尘器 产品规格.md"]
+    },
+    {
+      "id": "R05",
+      "type": "multi_turn_kb",
+      "context": "想买空气炸锅，极净 HeatChef 怎么样",
+      "query": "它容量多大，功率多少瓦",
+      "reference": "极净 HeatChef 空气炸锅容量 5.5L，功率 1500W。",
+      "relevant": ["极净 HeatChef 空气炸锅 产品规格.md"]
+    },
+    {
+      "id": "R06",
+      "type": "multi_turn_kb",
+      "context": "卧室比较干，看了极净 AquaBloom 加湿器",
+      "query": "它的水箱多大，睡觉开吵不吵",
+      "reference": "极净 AquaBloom 智能加湿器水箱 5L（上加水）；睡眠档噪音 ≤28dB(A)。",
+      "relevant": ["极净 AquaBloom 智能加湿器 产品规格.md"]
+    },
+    {
+      "id": "R07",
+      "type": "multi_turn_kb",
+      "context": "雾霾天不想开窗，看了御风 FreshAir Pro 新风空调",
+      "query": "它每小时能换多少新风，适合多大房间",
+      "reference": "御风 FreshAir Pro 新风量 60m³/h，适用面积 15-22㎡。",
+      "relevant": ["御风 FreshAir Pro 新风空调 产品规格.md"]
+    },
+    {
+      "id": "R08",
+      "type": "multi_turn_kb",
+      "context": "家里准备弄个酒柜，极净 IceBar 200 怎么样",
+      "query": "它能放多少瓶红酒，温度能调吗",
+      "reference": "极净 IceBar 200 约可存 28 瓶 750ml 标准瓶红酒；红酒区温度 10-18℃ 可调（自动恒湿 55%-75%）。",
+      "relevant": ["极净 IceBar 200 冰吧 红酒柜 产品规格.md"]
+    },
+    {
+      "id": "R09",
+      "type": "multi_turn_kb",
+      "context": "想买立式挂烫机，极净 GarmentSteam 功率大吗",
+      "query": "这款多久能出蒸汽",
+      "reference": "极净 GarmentSteam 立式挂烫机功率 2000W，40 秒快速出蒸汽。",
+      "relevant": ["极净 GarmentSteam 立式挂烫机 产品规格.md"]
+    },
+    {
+      "id": "R10",
+      "type": "multi_turn_kb",
+      "context": "养猫家里地上老有毛，极净 FloorOne 洗地机合适吗",
+      "query": "它自清洁用多少度的水",
+      "reference": "极净 FloorOne 洗地机滚刷自清洁使用 60℃ 热水。",
+      "relevant": ["极净 FloorOne 洗地机 产品规格.md"]
+    },
+    {
+      "id": "R11",
+      "type": "multi_turn_kb",
+      "context": "孩子对尘螨过敏，看了极净 MiteKill 除螨仪",
+      "query": "它吸力多大，拍打频率多少",
+      "reference": "极净 MiteKill 除螨仪吸力 13000Pa，每分钟 12000 次高频拍打。",
+      "relevant": ["极净 MiteKill 除螨仪 产品规格.md"]
+    },
+    {
+      "id": "R12",
+      "type": "multi_turn_kb",
+      "context": "回南天衣服干不了，极净 DryBox 烘干机怎么样",
+      "query": "一次能烘多少公斤，除菌吗",
+      "reference": "极净 DryBox 智能烘干机容量 8kg，支持 65℃ 除菌烘干，除菌率 99%。",
+      "relevant": ["极净 DryBox 智能烘干机 产品规格.md"]
+    },
+    {
+      "id": "R13",
+      "type": "multi_turn_kb",
+      "context": "小客厅想装投影，看了逸彩 VividBeam 4K 投影仪",
+      "query": "它多亮，投 100 寸要多远",
+      "reference": "逸彩 VividBeam 4K 投影仪亮度 2800 ANSI 流明，投射比 1.2:1，约 2.66m 可投 100 寸。",
+      "relevant": ["逸彩 VividBeam 4K 投影仪 产品规格.md"]
+    },
+    {
+      "id": "R14",
+      "type": "multi_turn_kb",
+      "context": "逸彩 VividPods Pro 真无线耳机和竞品比怎么样",
+      "query": "它降噪和续航怎么样",
+      "reference": "逸彩 VividPods Pro 最大降噪深度 48dB；单次续航 7 小时，搭配充电盒共 30 小时。",
+      "relevant": ["逸彩 VividPods Pro 真无线耳机 产品规格.md"]
+    },
+    {
+      "id": "R15",
+      "type": "multi_turn_kb",
+      "context": "客厅想上回音壁，逸彩 VividBar 5.1.2 套装怎么样",
+      "query": "它低音炮几寸，总功率多少瓦",
+      "reference": "逸彩 VividBar 5.1.2 套装含 8 寸 120W 无线低音炮；总功率 620W 峰值。",
+      "relevant": ["逸彩 VividBar 5.1.2 回音壁套装 产品规格.md"]
+    },
+    {
+      "id": "R16",
+      "type": "multi_turn_kb",
+      "context": "想做直播，看了逸彩 VividMix 直播声卡",
+      "query": "它电池能用多久，支持几路输入",
+      "reference": "逸彩 VividMix 直播声卡内置 5000mAh 电池，约 8 小时续航；提供双 XLR/TRS 复合输入（另 3.5mm 伴奏输入），支持 48V 幻象电源。",
+      "relevant": ["逸彩 VividMix 直播声卡 产品规格.md"]
+    },
+    {
+      "id": "R17",
+      "type": "multi_turn_kb",
+      "context": "准备搭桌面监听，逸彩 VividStudio Pro 怎么样",
+      "query": "它是几寸低音，功放多少瓦",
+      "reference": "逸彩 VividStudio Pro 配 5.25 寸凯夫拉低音单元和 1 寸丝膜高音；每只 D 类功放低音 50W + 高音 30W。",
+      "relevant": ["逸彩 VividStudio Pro 监听音箱 产品规格.md"]
+    },
+    {
+      "id": "R18",
+      "type": "multi_turn_kb",
+      "context": "想买个智能音箱放客厅，逸彩 VividSound 怎么样",
+      "query": "它支持哪些无线连接",
+      "reference": "逸彩 VividSound 智能音箱支持 WiFi 6、蓝牙 5.3、AirPlay 2。",
+      "relevant": ["逸彩 VividSound 智能音箱 产品规格.md"]
+    },
+    {
+      "id": "R19",
+      "type": "multi_turn_kb",
+      "context": "公司采购商务本，看了星耀 ThinkBook 16",
+      "query": "它的处理器和内存是多少",
+      "reference": "星耀 ThinkBook 16 商务本搭载 Intel Core Ultra 9 185H（16 核 22 线程，最高 5.1GHz）；内存为 32GB DDR5 5600MHz，双通道可扩展至 64GB。",
+      "relevant": ["星耀 ThinkBook 16 商务本 产品规格.md"]
+    },
+    {
+      "id": "R20",
+      "type": "multi_turn_kb",
+      "context": "孩子爱玩手游，看了星耀 Tab Gaming 11",
+      "query": "它屏幕刷新率和处理器怎么样",
+      "reference": "星耀 Tab Gaming 11 为 11 寸 144Hz 电竞屏（触控采样 480Hz）；搭载骁龙 8 Gen3 处理器，配液冷散热。",
+      "relevant": ["星耀 Tab Gaming 11 电竞平板 产品规格.md"]
+    },
+    {
+      "id": "R21",
+      "type": "multi_turn_kb",
+      "context": "想买个便宜的小平板追剧，星耀 Tab Go 8.7 怎么样",
+      "query": "它有多重，电池多大",
+      "reference": "星耀 Tab Go 8.7 小平板重 320g；电池 6000mAh，续航约 10 小时。",
+      "relevant": ["星耀 Tab Go 8.7 小平板 产品规格.md"]
+    },
+    {
+      "id": "R22",
+      "type": "multi_turn_kb",
+      "context": "想要台能办公的平板，看了星耀 Tab Book 12.6",
+      "query": "它带键盘吗，电池和快充怎么样",
+      "reference": "星耀 Tab Book 12.6 二合一平板配磁吸键盘（支持触控笔）；电池 10000mAh，支持 65W 快充。",
+      "relevant": ["星耀 Tab Book 12.6 二合一 产品规格.md"]
+    },
+    {
+      "id": "R23",
+      "type": "multi_turn_kb",
+      "context": "每天看 PDF 很久，看了星耀 Tab Paper 10.3",
+      "query": "它屏幕什么材质，续航多久",
+      "reference": "星耀 Tab Paper 10.3 采用 10.3 寸 227PPI 墨水屏（电子墨水屏，无蓝光无频闪）；60 天超长待机。",
+      "relevant": ["星耀 Tab Paper 10.3 墨水屏 产品规格.md"]
+    },
+    {
+      "id": "R24",
+      "type": "multi_turn_kb",
+      "context": "想给孩子买学习平板，看了星耀 Tab Kids 10.1",
+      "query": "它有哪些家长管控，防护怎么样",
+      "reference": "星耀 Tab Kids 10.1 家长管控支持使用时长、应用白名单和距离提醒；标配防摔硅胶保护壳。",
+      "relevant": ["星耀 Tab Kids 10.1 儿童平板 产品规格.md"]
+    },
+    {
+      "id": "R25",
+      "type": "multi_turn_kb",
+      "context": "准备跑全马，看了星耀 Watch GT Runner",
+      "query": "它 GPS 是双频吗，续航几天",
+      "reference": "星耀 Watch GT Runner 支持双频五星 GPS；典型续航 14 天。",
+      "relevant": ["星耀 Watch GT Runner 运动手表 产品规格.md"]
+    },
+    {
+      "id": "R26",
+      "type": "multi_turn_kb",
+      "context": "想给孩子买儿童手表，看了星耀 Watch Kids 4",
+      "query": "它有几重定位，能视频通话吗",
+      "reference": "星耀 Watch Kids 4 支持九重定位，并支持 4G 全网通视频通话。",
+      "relevant": ["星耀 Watch Kids 4 儿童手表 产品规格.md"]
+    },
+    {
+      "id": "R27",
+      "type": "multi_turn_kb",
+      "context": "老是丢钥匙，看了星耀 SmartTag 防丢器",
+      "query": "它怎么找东西，电池能用多久",
+      "reference": "星耀 SmartTag 防丢器通过蓝牙 5.3 支持双向寻找和离开提醒；一颗纽扣电池续航一年。",
+      "relevant": ["星耀 SmartTag 防丢器 产品规格.md"]
+    },
+    {
+      "id": "R28",
+      "type": "multi_turn_kb",
+      "context": "出差想买个不用插线的充电宝，看了星耀磁吸无线充电宝",
+      "query": "它容量多大，能带上飞机吗",
+      "reference": "星耀磁吸无线充电宝容量 10000mAh，可带上飞机。",
+      "relevant": ["星耀 磁吸无线充电宝 产品规格.md"]
+    },
+    {
+      "id": "R29",
+      "type": "multi_turn_kb",
+      "context": "车上要给笔记本充电，看了星耀 100W 双口车载充电器",
+      "query": "它单口最高多少瓦，有几个接口",
+      "reference": "星耀 100W 双口车载充电器单口最高 100W；共有 USB-C（PD3.0）和 USB-A（QC4.0）两个接口。",
+      "relevant": ["星耀 100W 双口车载充电器 产品规格.md"]
+    },
+    {
+      "id": "R30",
+      "type": "multi_turn_kb",
+      "context": "桌面想换个小键盘，看了星耀三模机械键盘 87 键",
+      "query": "它支持哪几种连接，能换轴吗",
+      "reference": "星耀三模机械键盘 87 键支持蓝牙 / 2.4G / 有线三种连接方式；支持热插拔轴座（可换轴）。",
+      "relevant": ["星耀 三模机械键盘 87 键 产品规格.md"]
+    }
+  ]
+}

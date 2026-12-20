@@ -1,0 +1,230 @@
+{
+  "version": "v3",
+  "frozen_at": "2026-12-19",
+  "description": "E4 单轮扩题：30 条知识库产品咨询，全部指向静态规格/政策类问题，供 rerank 开关与 judge 三判对照。与 12-01 的 8 条 R 组及旧 E4 题集不重复；references 由对应产品文档逐条摘录，不引用已知冲突题（A03/D06）。",
+  "criteria": {
+    "n": 30,
+    "repeats": 2,
+    "judge_votes": 3,
+    "judge_aggregation": "median",
+    "paired_bootstrap_iterations": 5000,
+    "seed": 20261219,
+    "score_scale": "0-5 integer",
+    "primary_comparison": "full(rerank on) - no_rerank",
+    "report_item_level_and_paired_ci": true,
+    "report_non_kb_routes_separately": true,
+    "note": "冻结后不增删改题；judge 单次分数有噪声，三判取中位数后仍只作相对比较。"
+  },
+  "queries": [
+    {
+      "id": "S01",
+      "type": "single_turn_kb",
+      "query": "极净 CleanBot S1 扫拖一体机器人的吸力多大，能自动集尘吗",
+      "reference": "5000Pa 四档可调吸力；支持自动集尘，配 3L 自动集尘袋，另有 200ml 电控水箱，电池 5200mAh、续航约 180 分钟。",
+      "relevant": ["极净 CleanBot S1 扫拖一体机器人 产品规格.md"]
+    },
+    {
+      "id": "S02",
+      "type": "single_turn_kb",
+      "query": "极净 AutoClean X1 扫地机器人的自动集尘底座可以多久不用倒垃圾",
+      "reference": "AutoClean X1 的自动集尘底座可 60 天免倒垃圾，吸力 5000Pa，电池 5200mAh，单次清扫约 200㎡。",
+      "relevant": ["极净 AutoClean X1 扫地机器人 产品规格.md"]
+    },
+    {
+      "id": "S03",
+      "type": "single_turn_kb",
+      "query": "极净 DishWasher S6 台式洗碗机是几套容量，洗涤温度和除菌效果怎么样",
+      "reference": "6 套台式容量；75℃ 高温洗涤 + 热风烘干，除菌率 99.99%；免安装台式设计。",
+      "relevant": ["极净 DishWasher S6 台式洗碗机 产品规格.md"]
+    },
+    {
+      "id": "S04",
+      "type": "single_turn_kb",
+      "query": "极净 Vacuum V12 无线吸尘器的吸力、续航和重量是多少",
+      "reference": "150AW 吸力，60 分钟续航，整机 1.5kg，五重过滤。",
+      "relevant": ["极净 Vacuum V12 无线吸尘器 产品规格.md"]
+    },
+    {
+      "id": "S05",
+      "type": "single_turn_kb",
+      "query": "极净 HeatChef 空气炸锅的容量、功率和温度范围是多少",
+      "reference": "5.5L 容量，1500W 功率，80-200℃ 可调，1-60 分钟定时，内置 8 大智能菜单。",
+      "relevant": ["极净 HeatChef 空气炸锅 产品规格.md"]
+    },
+    {
+      "id": "S06",
+      "type": "single_turn_kb",
+      "query": "极净 AquaBloom 智能加湿器的水箱容量、加湿量和睡眠档噪音是多少",
+      "reference": "5L 水箱，最大档加湿量 300ml/h，睡眠档噪音 ≤28dB(A)，适用面积 20-40㎡，带 UV-C 紫外线杀菌。",
+      "relevant": ["极净 AquaBloom 智能加湿器 产品规格.md"]
+    },
+    {
+      "id": "S07",
+      "type": "single_turn_kb",
+      "query": "御风 FreshAir Pro 新风空调的新风量、滤网等级和适用面积是多少",
+      "reference": "新风量 60m³/h，配 H13 HEPA 滤网，1.5 匹壁挂式，适用面积 15-22㎡，新国标一级能效 APF 5.30。",
+      "relevant": ["御风 FreshAir Pro 新风空调 产品规格.md"]
+    },
+    {
+      "id": "S08",
+      "type": "single_turn_kb",
+      "query": "极净 IceBar 200 冰吧红酒柜的总容积、红酒区温度区间和储酒量是多少",
+      "reference": "总容积 200L（冷藏 120L + 红酒 80L）；红酒区 10-18℃ 可调，湿度 55%-75% 自动恒湿；约可存 28 瓶 750ml 标准瓶。",
+      "relevant": ["极净 IceBar 200 冰吧 红酒柜 产品规格.md"]
+    },
+    {
+      "id": "S09",
+      "type": "single_turn_kb",
+      "query": "极净 GarmentSteam 立式挂烫机的功率和出蒸汽时间是多少",
+      "reference": "2000W 大功率，40 秒快速出蒸汽，双杆支撑，蒸汽量三档可调，带防干烧保护。",
+      "relevant": ["极净 GarmentSteam 立式挂烫机 产品规格.md"]
+    },
+    {
+      "id": "S10",
+      "type": "single_turn_kb",
+      "query": "极净 FloorOne 洗地机的自清洁水温是多少，有什么清洁功能",
+      "reference": "吸拖洗一体，60℃ 热水自清洁滚刷，智能脏污感应自动调节水量，双侧贴边清洁。",
+      "relevant": ["极净 FloorOne 洗地机 产品规格.md"]
+    },
+    {
+      "id": "S11",
+      "type": "single_turn_kb",
+      "query": "极净 MiteKill 除螨仪的吸力、拍打频率和杀菌方式是什么",
+      "reference": "每分钟 12000 次高频拍打，13000Pa 吸力，UV-C 紫外线杀菌，双尘杯设计。",
+      "relevant": ["极净 MiteKill 除螨仪 产品规格.md"]
+    },
+    {
+      "id": "S12",
+      "type": "single_turn_kb",
+      "query": "极净 DryBox 智能烘干机的容量、烘干温度和除菌率是多少",
+      "reference": "8kg 容量，65℃ 除菌烘干，除菌率 99%，免安装设计，智能湿度感应衣干即停。",
+      "relevant": ["极净 DryBox 智能烘干机 产品规格.md"]
+    },
+    {
+      "id": "S13",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividBeam 4K 投影仪的亮度和投射比是多少",
+      "reference": "2800 ANSI 流明，真 4K（3840×2160），投射比 1.2:1，对比度 10000:1；投射比 1.2:1 时约 2.66m 可投 100 寸。",
+      "relevant": ["逸彩 VividBeam 4K 投影仪 产品规格.md"]
+    },
+    {
+      "id": "S14",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividPods Pro 真无线耳机的降噪深度、续航和解码支持怎么样",
+      "reference": "最大降噪深度 48dB；单次续航 7 小时，含充电盒共 30 小时；支持 SBC/AAC/LDAC，IPX5 防汗。",
+      "relevant": ["逸彩 VividPods Pro 真无线耳机 产品规格.md"]
+    },
+    {
+      "id": "S15",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividBar 5.1.2 回音壁套装的声道配置、低音炮和总功率是多少",
+      "reference": "5.1.2 声道，含回音壁主体、8 寸 120W 无线低音炮和两只后环绕；总功率 620W 峰值，支持 Dolby Atmos、DTS:X 与 HDMI 2.1 eARC。",
+      "relevant": ["逸彩 VividBar 5.1.2 回音壁套装 产品规格.md"]
+    },
+    {
+      "id": "S16",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividMix 直播声卡的采样规格、输入接口和续航是多少",
+      "reference": "24bit/192kHz 采样，双 XLR/TRS 复合输入 + 3.5mm 伴奏输入，支持 48V 幻象电源；内置 5000mAh 电池，约 8 小时续航。",
+      "relevant": ["逸彩 VividMix 直播声卡 产品规格.md"]
+    },
+    {
+      "id": "S17",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividStudio Pro 监听音箱的单元尺寸、功放功率和频响是多少",
+      "reference": "5.25 寸凯夫拉低音 + 1 寸丝膜高音；每只 D 类功放为低音 50W + 高音 30W；频响 45Hz-40kHz（±3dB）。",
+      "relevant": ["逸彩 VividStudio Pro 监听音箱 产品规格.md"]
+    },
+    {
+      "id": "S18",
+      "type": "single_turn_kb",
+      "query": "逸彩 VividSound 智能音箱的声道功率和无线连接方式是什么",
+      "reference": "2.1 声道 60W 总功率，Hi-Res 认证，360° 全向声场；支持 WiFi 6、蓝牙 5.3、AirPlay 2，支持多房间串联。",
+      "relevant": ["逸彩 VividSound 智能音箱 产品规格.md"]
+    },
+    {
+      "id": "S19",
+      "type": "single_turn_kb",
+      "query": "星耀 ThinkBook 16 商务本的处理器、内存和硬盘规格是什么",
+      "reference": "Intel Core Ultra 9 185H（16 核 22 线程，最高 5.1GHz）；32GB DDR5 5600MHz 双通道可扩展至 64GB；1TB PCIe 4.0 NVMe SSD，双 M.2 插槽。",
+      "relevant": ["星耀 ThinkBook 16 商务本 产品规格.md"]
+    },
+    {
+      "id": "S20",
+      "type": "single_turn_kb",
+      "query": "星耀 Tab Gaming 11 电竞平板的屏幕刷新率、触控采样率和处理器是什么",
+      "reference": "11 英寸 144Hz 电竞屏，触控采样率 480Hz；骁龙 8 Gen3 配液冷散热，双 X 轴线性马达，四扬声器。",
+      "relevant": ["星耀 Tab Gaming 11 电竞平板 产品规格.md"]
+    },
+    {
+      "id": "S21",
+      "type": "single_turn_kb",
+      "query": "星耀 Tab Go 8.7 小平板的重量、电池续航和网络支持是什么",
+      "reference": "8.7 英寸 2K 屏，重量 320g；6000mAh 电池、续航约 10 小时；支持 4G 全网通和 GPS，支持 TF 卡扩展。",
+      "relevant": ["星耀 Tab Go 8.7 小平板 产品规格.md"]
+    },
+    {
+      "id": "S22",
+      "type": "single_turn_kb",
+      "query": "星耀 Tab Book 12.6 二合一平板的屏幕、键盘和电池快充规格是什么",
+      "reference": "12.6 英寸 2.5K 120Hz 屏；磁吸键盘 + 支持触控笔；骁龙 8 Gen3；10000mAh 电池配 65W 快充。",
+      "relevant": ["星耀 Tab Book 12.6 二合一 产品规格.md"]
+    },
+    {
+      "id": "S23",
+      "type": "single_turn_kb",
+      "query": "星耀 Tab Paper 10.3 墨水屏平板的屏幕规格、手写笔和待机续航是什么",
+      "reference": "10.3 英寸 227PPI 墨水屏；标配压感手写笔；支持 PDF/EPUB/TXT；60 天超长待机。",
+      "relevant": ["星耀 Tab Paper 10.3 墨水屏 产品规格.md"]
+    },
+    {
+      "id": "S24",
+      "type": "single_turn_kb",
+      "query": "星耀 Tab Kids 10.1 儿童平板有哪些家长管控功能，屏幕和防护怎样",
+      "reference": "10.1 英寸低蓝光护眼屏；家长管控支持使用时长、应用白名单和距离提醒；标配防摔硅胶壳；8000mAh 电池续航一整天。",
+      "relevant": ["星耀 Tab Kids 10.1 儿童平板 产品规格.md"]
+    },
+    {
+      "id": "S25",
+      "type": "single_turn_kb",
+      "query": "星耀 Watch GT Runner 运动手表的 GPS、运动模式和典型续航是什么",
+      "reference": "双频五星 GPS；150+ 运动模式；典型续航 14 天；支持血氧、心率、睡眠和压力监测。",
+      "relevant": ["星耀 Watch GT Runner 运动手表 产品规格.md"]
+    },
+    {
+      "id": "S26",
+      "type": "single_turn_kb",
+      "query": "星耀 Watch Kids 4 儿童手表的定位、通话和摄像配置是什么",
+      "reference": "4G 全网通支持视频通话；九重定位；500 万像素双摄；支持上课禁用和 SOS 一键呼救。",
+      "relevant": ["星耀 Watch Kids 4 儿童手表 产品规格.md"]
+    },
+    {
+      "id": "S27",
+      "type": "single_turn_kb",
+      "query": "星耀 SmartTag 防丢器的寻找方式、续航和防水等级是什么",
+      "reference": "蓝牙 5.3，支持双向寻找和离开提醒；一颗纽扣电池续航一年；IP67 防水防尘。",
+      "relevant": ["星耀 SmartTag 防丢器 产品规格.md"]
+    },
+    {
+      "id": "S28",
+      "type": "single_turn_kb",
+      "query": "星耀磁吸无线充电宝的容量、充电功率是多少，能带上飞机吗",
+      "reference": "10000mAh 容量，支持磁吸无线充电和 20W PD 有线双向快充；可带上飞机。",
+      "relevant": ["星耀 磁吸无线充电宝 产品规格.md"]
+    },
+    {
+      "id": "S29",
+      "type": "single_turn_kb",
+      "query": "星耀 100W 双口车载充电器的单口最大功率和接口配置是什么",
+      "reference": "100W 总功率，单口最高 100W；USB-C（PD3.0）+ USB-A（QC4.0）双口；带 LED 数显。",
+      "relevant": ["星耀 100W 双口车载充电器 产品规格.md"]
+    },
+    {
+      "id": "S30",
+      "type": "single_turn_kb",
+      "query": "星耀三模机械键盘 87 键支持哪些连接方式，能热插拔换轴吗",
+      "reference": "支持蓝牙 / 2.4G / 有线三模连接；87 键紧凑配列；支持热插拔轴座，RGB 背光可自定义。",
+      "relevant": ["星耀 三模机械键盘 87 键 产品规格.md"]
+    }
+  ]
+}

@@ -1,0 +1,350 @@
+{
+  "version": "v3",
+  "frozen_at": "2026-12-19",
+  "description": "Query Rewrite 扩题（多轮指代/省略追问）：30 条，每条含上一轮 context、原始追问 query、人工自包含 oracle 与相关文档标注。与旧 12-01 的 D01-D10 及 E2 10 题产品/属性不重复；用于 raw / rewrite_on / oracle 三变体检索评测，不验证生产触发正则覆盖率（另做触发审计）。",
+  "criteria": {
+    "n": 30,
+    "paired_bootstrap_iterations": 5000,
+    "seed": 20261219,
+    "metric_scope": "document-level recall@12 / MRR / nDCG@5; deduplicate documents before scoring",
+    "ndcg5_rewrite_vs_raw_ci_lower_gt_zero": true,
+    "oracle_gap_reported": true,
+    "rewrite_latency_reported_separately": true,
+    "note": "冻结后不增删改题；若题目本身错误须升 v3.1 并披露。"
+  },
+  "queries": [
+    {
+      "id": "R01",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "极净 CleanBot S1 扫地机器人多少钱",
+      "query": "它的吸力有多大，能自动集尘吗",
+      "oracle": "极净 CleanBot S1 扫拖一体机器人的吸力和自动集尘规格",
+      "relevant": [
+        "极净 CleanBot S1 扫拖一体机器人 产品规格.md"
+      ]
+    },
+    {
+      "id": "R02",
+      "type": "multi_turn",
+      "phenomenon": "deictic",
+      "context": "AutoClean X1 和别的扫地机比怎么样",
+      "query": "这台多久不用倒垃圾",
+      "oracle": "极净 AutoClean X1 扫地机器人的自动集尘底座可以多少天不用倒垃圾",
+      "relevant": [
+        "极净 AutoClean X1 扫地机器人 产品规格.md"
+      ]
+    },
+    {
+      "id": "R03",
+      "type": "multi_turn",
+      "phenomenon": "ellipsis",
+      "context": "租房的厨房很小，想买一台洗碗机",
+      "query": "有免安装的台式款吗，能洗几套",
+      "oracle": "极净 DishWasher S6 台式洗碗机是否免安装以及容量是几套",
+      "relevant": [
+        "极净 DishWasher S6 台式洗碗机 产品规格.md"
+      ]
+    },
+    {
+      "id": "R04",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "极净 Vacuum V12 无线吸尘器好用吗",
+      "query": "它吸力和续航怎么样，重不重",
+      "oracle": "极净 Vacuum V12 无线吸尘器的吸力、续航和重量",
+      "relevant": [
+        "极净 Vacuum V12 无线吸尘器 产品规格.md"
+      ]
+    },
+    {
+      "id": "R05",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想买空气炸锅，极净 HeatChef 怎么样",
+      "query": "它容量多大，功率多少瓦",
+      "oracle": "极净 HeatChef 空气炸锅的容量和功率",
+      "relevant": [
+        "极净 HeatChef 空气炸锅 产品规格.md"
+      ]
+    },
+    {
+      "id": "R06",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "卧室比较干，看了极净 AquaBloom 加湿器",
+      "query": "它的水箱多大，睡觉开吵不吵",
+      "oracle": "极净 AquaBloom 智能加湿器的水箱容量和睡眠档噪音",
+      "relevant": [
+        "极净 AquaBloom 智能加湿器 产品规格.md"
+      ]
+    },
+    {
+      "id": "R07",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "雾霾天不想开窗，看了御风 FreshAir Pro 新风空调",
+      "query": "它每小时能换多少新风，适合多大房间",
+      "oracle": "御风 FreshAir Pro 新风空调的新风量和适用面积",
+      "relevant": [
+        "御风 FreshAir Pro 新风空调 产品规格.md"
+      ]
+    },
+    {
+      "id": "R08",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "家里准备弄个酒柜，极净 IceBar 200 怎么样",
+      "query": "它能放多少瓶红酒，温度能调吗",
+      "oracle": "极净 IceBar 200 冰吧红酒柜的储酒量和红酒区温度",
+      "relevant": [
+        "极净 IceBar 200 冰吧 红酒柜 产品规格.md"
+      ]
+    },
+    {
+      "id": "R09",
+      "type": "multi_turn",
+      "phenomenon": "deictic",
+      "context": "想买立式挂烫机，极净 GarmentSteam 功率大吗",
+      "query": "这款多久能出蒸汽",
+      "oracle": "极净 GarmentSteam 立式挂烫机的功率和出蒸汽时间",
+      "relevant": [
+        "极净 GarmentSteam 立式挂烫机 产品规格.md"
+      ]
+    },
+    {
+      "id": "R10",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "养猫家里地上老有毛，极净 FloorOne 洗地机合适吗",
+      "query": "它自清洁用多少度的水",
+      "oracle": "极净 FloorOne 洗地机滚刷自清洁用多少度的热水",
+      "relevant": [
+        "极净 FloorOne 洗地机 产品规格.md"
+      ]
+    },
+    {
+      "id": "R11",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "孩子对尘螨过敏，看了极净 MiteKill 除螨仪",
+      "query": "它吸力多大，拍打频率多少",
+      "oracle": "极净 MiteKill 除螨仪的吸力和拍打频率",
+      "relevant": [
+        "极净 MiteKill 除螨仪 产品规格.md"
+      ]
+    },
+    {
+      "id": "R12",
+      "type": "multi_turn",
+      "phenomenon": "ellipsis",
+      "context": "回南天衣服干不了，极净 DryBox 烘干机怎么样",
+      "query": "一次能烘多少公斤，除菌吗",
+      "oracle": "极净 DryBox 智能烘干机的容量和除菌烘干温度",
+      "relevant": [
+        "极净 DryBox 智能烘干机 产品规格.md"
+      ]
+    },
+    {
+      "id": "R13",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "小客厅想装投影，看了逸彩 VividBeam 4K 投影仪",
+      "query": "它多亮，投 100 寸要多远",
+      "oracle": "逸彩 VividBeam 4K 投影仪的亮度和投射比",
+      "relevant": [
+        "逸彩 VividBeam 4K 投影仪 产品规格.md"
+      ]
+    },
+    {
+      "id": "R14",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "逸彩 VividPods Pro 真无线耳机和竞品比怎么样",
+      "query": "它降噪和续航怎么样",
+      "oracle": "逸彩 VividPods Pro 真无线耳机的降噪深度和续航",
+      "relevant": [
+        "逸彩 VividPods Pro 真无线耳机 产品规格.md"
+      ]
+    },
+    {
+      "id": "R15",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "客厅想上回音壁，逸彩 VividBar 5.1.2 套装怎么样",
+      "query": "它低音炮几寸，总功率多少瓦",
+      "oracle": "逸彩 VividBar 5.1.2 回音壁套装的低音炮尺寸和总功率",
+      "relevant": [
+        "逸彩 VividBar 5.1.2 回音壁套装 产品规格.md"
+      ]
+    },
+    {
+      "id": "R16",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想做直播，看了逸彩 VividMix 直播声卡",
+      "query": "它电池能用多久，支持几路输入",
+      "oracle": "逸彩 VividMix 直播声卡的电池续航和输入接口",
+      "relevant": [
+        "逸彩 VividMix 直播声卡 产品规格.md"
+      ]
+    },
+    {
+      "id": "R17",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "准备搭桌面监听，逸彩 VividStudio Pro 怎么样",
+      "query": "它是几寸低音，功放多少瓦",
+      "oracle": "逸彩 VividStudio Pro 监听音箱的低音单元尺寸和功放功率",
+      "relevant": [
+        "逸彩 VividStudio Pro 监听音箱 产品规格.md"
+      ]
+    },
+    {
+      "id": "R18",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想买个智能音箱放客厅，逸彩 VividSound 怎么样",
+      "query": "它支持哪些无线连接",
+      "oracle": "逸彩 VividSound 智能音箱支持的无线连接方式",
+      "relevant": [
+        "逸彩 VividSound 智能音箱 产品规格.md"
+      ]
+    },
+    {
+      "id": "R19",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "公司采购商务本，看了星耀 ThinkBook 16",
+      "query": "它的处理器和内存是多少",
+      "oracle": "星耀 ThinkBook 16 商务本的处理器和内存规格",
+      "relevant": [
+        "星耀 ThinkBook 16 商务本 产品规格.md"
+      ]
+    },
+    {
+      "id": "R20",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "孩子爱玩手游，看了星耀 Tab Gaming 11",
+      "query": "它屏幕刷新率和处理器怎么样",
+      "oracle": "星耀 Tab Gaming 11 电竞平板的屏幕刷新率和处理器",
+      "relevant": [
+        "星耀 Tab Gaming 11 电竞平板 产品规格.md"
+      ]
+    },
+    {
+      "id": "R21",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想买个便宜的小平板追剧，星耀 Tab Go 8.7 怎么样",
+      "query": "它有多重，电池多大",
+      "oracle": "星耀 Tab Go 8.7 小平板的重量和电池容量",
+      "relevant": [
+        "星耀 Tab Go 8.7 小平板 产品规格.md"
+      ]
+    },
+    {
+      "id": "R22",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想要台能办公的平板，看了星耀 Tab Book 12.6",
+      "query": "它带键盘吗，电池和快充怎么样",
+      "oracle": "星耀 Tab Book 12.6 二合一平板的键盘、电池容量和快充功率",
+      "relevant": [
+        "星耀 Tab Book 12.6 二合一 产品规格.md"
+      ]
+    },
+    {
+      "id": "R23",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "每天看 PDF 很久，看了星耀 Tab Paper 10.3",
+      "query": "它屏幕什么材质，续航多久",
+      "oracle": "星耀 Tab Paper 10.3 墨水屏平板的屏幕类型和待机续航",
+      "relevant": [
+        "星耀 Tab Paper 10.3 墨水屏 产品规格.md"
+      ]
+    },
+    {
+      "id": "R24",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想给孩子买学习平板，看了星耀 Tab Kids 10.1",
+      "query": "它有哪些家长管控，防护怎么样",
+      "oracle": "星耀 Tab Kids 10.1 儿童平板的家长管控功能和防摔保护",
+      "relevant": [
+        "星耀 Tab Kids 10.1 儿童平板 产品规格.md"
+      ]
+    },
+    {
+      "id": "R25",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "准备跑全马，看了星耀 Watch GT Runner",
+      "query": "它 GPS 是双频吗，续航几天",
+      "oracle": "星耀 Watch GT Runner 运动手表的 GPS 和典型续航",
+      "relevant": [
+        "星耀 Watch GT Runner 运动手表 产品规格.md"
+      ]
+    },
+    {
+      "id": "R26",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "想给孩子买儿童手表，看了星耀 Watch Kids 4",
+      "query": "它有几重定位，能视频通话吗",
+      "oracle": "星耀 Watch Kids 4 儿童手表的定位方式和视频通话功能",
+      "relevant": [
+        "星耀 Watch Kids 4 儿童手表 产品规格.md"
+      ]
+    },
+    {
+      "id": "R27",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "老是丢钥匙，看了星耀 SmartTag 防丢器",
+      "query": "它怎么找东西，电池能用多久",
+      "oracle": "星耀 SmartTag 防丢器的双向寻找功能和电池续航",
+      "relevant": [
+        "星耀 SmartTag 防丢器 产品规格.md"
+      ]
+    },
+    {
+      "id": "R28",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "出差想买个不用插线的充电宝，看了星耀磁吸无线充电宝",
+      "query": "它容量多大，能带上飞机吗",
+      "oracle": "星耀磁吸无线充电宝的容量和能否带上飞机",
+      "relevant": [
+        "星耀 磁吸无线充电宝 产品规格.md"
+      ]
+    },
+    {
+      "id": "R29",
+      "type": "multi_turn",
+      "phenomenon": "deictic",
+      "context": "车上要给笔记本充电，看了星耀 100W 双口车载充电器",
+      "query": "它单口最高多少瓦，有几个接口",
+      "oracle": "星耀 100W 双口车载充电器的单口最大输出功率和接口",
+      "relevant": [
+        "星耀 100W 双口车载充电器 产品规格.md"
+      ]
+    },
+    {
+      "id": "R30",
+      "type": "multi_turn",
+      "phenomenon": "pronoun",
+      "context": "桌面想换个小键盘，看了星耀三模机械键盘 87 键",
+      "query": "它支持哪几种连接，能换轴吗",
+      "oracle": "星耀三模机械键盘 87 键的连接方式和热插拔轴座",
+      "relevant": [
+        "星耀 三模机械键盘 87 键 产品规格.md"
+      ]
+    }
+  ],
+  "metadata_notes": [
+    "2026-12-19: R12 phenomenon 标注由 pronoun 更正为 ellipsis（题面/oracle/relevant 均未改，不影响检索结果）"
+  ]
+}

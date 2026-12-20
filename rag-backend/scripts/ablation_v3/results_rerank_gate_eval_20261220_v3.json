@@ -1,0 +1,80 @@
+{
+  "version": "v3",
+  "run_at": "2026-12-20",
+  "gate": {
+    "enabled": true,
+    "skip_if": "top1_agree and bm25_margin_pct >= threshold",
+    "threshold_pct": 12.0,
+    "dev_set": "40 题检索集（results_retrieval_microbatch_20261220_v3.json，RRF+BGE 分桶）",
+    "holdout_set": "30 条改写查询（results_rewrite_20261219_v3.json rewrite_on 检索结果；holdout quality only, latency old）"
+  },
+  "dev": {
+    "n": 40,
+    "rerank_n": 39,
+    "skipped_ids": [
+      "C09"
+    ],
+    "all_rerank": {
+      "ndcg5": 0.5917013744354584,
+      "mrr": 0.6166666666666667,
+      "recall12": 0.70375,
+      "latency_ms": 3867.26760749998
+    },
+    "rrf_only": {
+      "ndcg5": 0.43337242853236047,
+      "mrr": 0.4260416666666667,
+      "recall12": 0.70375,
+      "latency_ms": 602.1354324999493
+    },
+    "gated": {
+      "ndcg5": 0.600928130596172,
+      "mrr": 0.6291666666666667,
+      "recall12": 0.70375,
+      "latency_ms": 3803.088999999977
+    },
+    "delta_vs_all_rerank": {
+      "ndcg5": 0.00923,
+      "mrr": 0.0125,
+      "recall12": 0.0,
+      "latency_ms": -64.17861
+    },
+    "latency_saved_pct": 1.7
+  },
+  "holdout": {
+    "n": 30,
+    "rerank_n": 24,
+    "skipped_ids": [
+      "R08",
+      "R10",
+      "R14",
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "all_rerank": {
+      "ndcg5": 0.9384882922619097,
+      "mrr": 0.9166666666666666,
+      "recall12": 1.0,
+      "latency_ms": 6982.578616666797
+    },
+    "rrf_only": {
+      "ndcg5": 0.852371901428583,
+      "mrr": 0.8,
+      "recall12": 1.0,
+      "latency_ms": 666.1914933328566
+    },
+    "gated": {
+      "ndcg5": 0.9261859507142916,
+      "mrr": 0.9,
+      "recall12": 1.0,
+      "latency_ms": 5702.703816666386
+    },
+    "delta_vs_all_rerank": {
+      "ndcg5": -0.0123,
+      "mrr": -0.01667,
+      "recall12": 0.0,
+      "latency_ms": -1279.8748
+    },
+    "latency_saved_pct": 18.3
+  }
+}
