@@ -151,6 +151,22 @@ class Settings(BaseSettings):
     RERANKER_DEVICE: str = "cpu"       # cpu | cuda | mps
     RERANKER_USE_FP16: bool = False    # True 只在 GPU 环境下有用
     RERANKER_BATCH_SIZE: int = 16
+    # 精排最低分（normalize=True 后的 0~1 分）：默认 0 关闭，保留原候选集不变。
+    # 2026-12-18 v3 检索对比：0.05 会截掉多轮歧义题 D01 的相关文档（recall -0.0125），
+    # 噪声截断收益不抵召回损失，默认回退到 0；需要实验时再显式开启。
+    RERANKER_MIN_SCORE: float = 0.0
+    # ONNX Runtime INT8 加速：文件存在时优先加载，失败自动回退 FlagReranker
+    RERANKER_ONNX_ENABLED: bool = True
+    RERANKER_ONNX_MODEL_PATH: str = "./data/models/bge-reranker-v2-m3/onnx/model_quantized.onnx"
+    RERANKER_MAX_LENGTH: int = 512
+    # ONNX 精排按文档长度排序后的小批大小：同批长度相近，减少 padding 计算；
+    # 12 候选实测 6.2s→约3.2s，分数排序与大批基本一致（详见 ablation_v3 基准）。
+    RERANKER_ONNX_MICRO_BATCH: int = 2
+    # 精排条件路由（仅“歧义/未被双路一致确认”的查询才精排）：
+    # 当 BM25 与向量 top1 一致且 BM25 top1 相对 top2 的领先幅度超过阈值时，
+    # 视为高置信清晰查询，跳过精排（直接用 RRF 排序）；其余查询照常精排。
+    RERANKER_GATE_ENABLED: bool = True
+    RERANKER_GATE_BM25_MARGIN_PCT: float = 12.0
     CHUNK_SIZE: int = 1024
     CHUNK_OVERLAP: int = 200
 

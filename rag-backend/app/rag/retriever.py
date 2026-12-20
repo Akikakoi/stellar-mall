@@ -10,6 +10,7 @@ P2 迁移说明：
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from app.config import settings
@@ -104,18 +105,14 @@ def _get_all_docs_cached() -> List:
 # =====================================================
 # 1) 混合检索：kNN + BM25 双查询 → Python RRF 融合
 # =====================================================
-def hybrid_retrieve(query: str, top_k: int | None = None, tags_filter: Optional[List[str]] = None):
-    """混合召回：ES kNN（语义）+ match（BM25 关键词）两路查询，Python 层 RRF 融合。
+def hybrid_retrieve_with_info(query: str, top_k: int | None = None,
+                              tags_filter: Optional[List[str]] = None):
+    """混合召回 + 返回门控所需的置信度特征（给条件精排路由用）。
 
-    - tags_filter 下推为 filter context（knn.filter + bool.filter 双路同时过滤），
-      避免「先取 top_k 再后过滤」的召回损失；
-    - 融合用标准 RRF：score(d)=Σ 1/(RRF_K+rank_i(d))。注：ES 的 rank.rrf 需要
-      白金 license（Basic 报 403 non-compliant），故由 Python 融合，查询本身
-      两路各一次，数据量级下开销可忽略；
-    - BM25 零命中时自然退化为纯向量排序，无附加逻辑；
-    - ES 异常直接上抛：调用方（chains/kb_tool）各自有兜底；此前内部吞异常
-      返回 []，导致「检索基础设施故障」伪装成「知识库没查到」，LLM 据此生成
-      错误答案并被 L2 缓存放大（P2 验收发现的 Agent 链路 bug 根因）。
+    返回 (docs, info)；info 字段：
+      - bm25_top1_id / vector_top1_id：两路第一名的 chunk id；
+      - top1_agree：两路 top1 是否同一个 chunk；
+      - bm25_margin_pct：BM25 top1 相对 top2 的领先百分比（无 top2 时为 0）。
     """
     top_k = top_k or settings.RETRIEVER_TOP_K
     from langchain_core.documents import Document
@@ -154,14 +151,119 @@ def hybrid_retrieve(query: str, top_k: int | None = None, tags_filter: Optional[
                     metadata={k: v for k, v in src.items() if k != "content"},
                 )
     ranked_ids = sorted(scores, key=lambda i: scores[i], reverse=True)[:top_k]
-    return [docs_by_id[i] for i in ranked_ids]
+    knn_hits = knn_res["hits"]["hits"]
+    bm_hits = bm25_res["hits"]["hits"]
+    b1 = float(bm_hits[0].get("_score", 0.0)) if bm_hits else 0.0
+    b2 = float(bm_hits[1].get("_score", 0.0)) if len(bm_hits) > 1 else 0.0
+    margin_pct = ((b1 - b2) / b1 * 100.0) if b1 > 0 and len(bm_hits) > 1 else 0.0
+    top1_agree = bool(knn_hits and bm_hits and knn_hits[0]["_id"] == bm_hits[0]["_id"])
+    info = {
+        "bm25_top1_id": bm_hits[0]["_id"] if bm_hits else None,
+        "vector_top1_id": knn_hits[0]["_id"] if knn_hits else None,
+        "top1_agree": top1_agree,
+        "bm25_top1_score": b1,
+        "bm25_top2_score": b2,
+        "bm25_margin_pct": margin_pct,
+    }
+    return [docs_by_id[i] for i in ranked_ids], info
+
+
+def hybrid_retrieve(query: str, top_k: int | None = None, tags_filter: Optional[List[str]] = None):
+    """混合召回：ES kNN（语义）+ match（BM25 关键词）两路查询，Python 层 RRF 融合。
+
+    - tags_filter 下推为 filter context（knn.filter + bool.filter 双路同时过滤），
+      避免「先取 top_k 再后过滤」的召回损失；
+    - 融合用标准 RRF：score(d)=Σ 1/(RRF_K+rank_i(d))。注：ES 的 rank.rrf 需要
+      白金 license（Basic 报 403 non-compliant），故由 Python 融合，查询本身
+      两路各一次，数据量级下开销可忽略；
+    - BM25 零命中时自然退化为纯向量排序，无附加逻辑；
+    - ES 异常直接上抛：调用方（chains/kb_tool）各自有兜底；此前内部吞异常
+      返回 []，导致「检索基础设施故障」伪装成「知识库没查到」，LLM 据此生成
+      错误答案并被 L2 缓存放大（P2 验收发现的 Agent 链路 bug 根因）。
+    """
+    docs, _ = hybrid_retrieve_with_info(query, top_k=top_k, tags_filter=tags_filter)
+    return docs
+
+
+def should_rerank(info: Optional[dict]) -> bool:
+    """条件路由：仅当查询“不够清晰”时才精排。
+
+    高置信清晰查询判据：BM25 与向量两路 top1 是同一个 chunk，且 BM25 top1
+    相对 top2 的领先幅度 >= RERANKER_GATE_BM25_MARGIN_PCT。命中则跳过精排，
+    直接用 RRF 排序（其余情况照常精排）。阈值依据 40 题开发集 + 30 题改写
+    留出集评估（见报告 v3 §1.3）；关闭开关或任一特征缺失时回退为始终精排。
+    """
+    if not settings.RERANKER_GATE_ENABLED:
+        return True
+    if not info:
+        return True
+    if (info.get("top1_agree")
+            and float(info.get("bm25_margin_pct", 0.0)) >= settings.RERANKER_GATE_BM25_MARGIN_PCT):
+        logger.debug(f"[Reranker] 门控跳过: top1_agree=True "
+                     f"margin={info.get('bm25_margin_pct', 0):.1f}%")
+        return False
+    return True
 
 
 # =====================================================
 # 2) Rerank 精排：BGE CrossEncoder（主力）→ Embedding 余弦相似度（兜底）
 # =====================================================
+class OnnxReranker:
+    """ONNX Runtime INT8 精排器，接口与 FlagReranker.compute_score 对齐。
+
+    tokenizer 与 session 允许注入，便于单测不加载真实模型。
+    """
+
+    def __init__(self, model_path: str, tokenizer_dir: str, max_length: int = 512,
+                 micro_batch: int = 2):
+        import onnxruntime as ort
+        from transformers import AutoTokenizer
+
+        self.max_length = max_length
+        self.micro_batch = max(1, int(micro_batch))
+        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_dir)
+        self.session = ort.InferenceSession(
+            model_path, providers=["CPUExecutionProvider"]
+        )
+        self._input_names = {i.name for i in self.session.get_inputs()}
+
+    def compute_score(self, pairs, batch_size: int = 16, normalize: bool = True):
+        import numpy as np
+
+        n = len(pairs)
+        if n == 0:
+            return []
+        # 按文档文本长度排序后分小批，同批长度接近可显著减少 padding 计算；
+        # 返回顺序映射回原始 pairs 顺序，调用方无感知。
+        order = sorted(range(n), key=lambda i: len(pairs[i][1]) if len(pairs[i]) > 1 else 0)
+        micro = max(1, min(int(batch_size or 16), self.micro_batch))
+        scores: List[float] = [0.0] * n
+        for start in range(0, n, micro):
+            idxs = order[start:start + micro]
+            batch = [list(pairs[i]) for i in idxs]
+            enc = self.tokenizer(
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+                return_tensors="np",
+            )
+            feeds = {
+                name: np.asarray(enc[name], dtype=np.int64)
+                for name in self._input_names
+                if name in enc
+            }
+            logits = np.asarray(self.session.run(None, feeds)[0], dtype=np.float32)
+            logits = logits.reshape(-1)
+            if normalize:
+                logits = 1.0 / (1.0 + np.exp(-logits))
+            for j, idx in enumerate(idxs):
+                scores[idx] = float(logits[j])
+        return scores
+
+
 def _get_reranker():
-    """懒加载 BGE Reranker（CrossEncoder），单例。加载失败返回 None。"""
+    """懒加载 BGE Reranker，单例。ONNX 优先，失败回退 FlagReranker，均失败返回 None。"""
     global _reranker_instance, _reranker_load_attempted
     if _reranker_load_attempted:
         return _reranker_instance
@@ -169,6 +271,23 @@ def _get_reranker():
     if not settings.RERANKER_ENABLED:
         logger.info("[Reranker] RERANKER_ENABLED=False，跳过加载")
         return None
+
+    onnx_path = Path(settings.RERANKER_ONNX_MODEL_PATH)
+    if settings.RERANKER_ONNX_ENABLED and onnx_path.is_file():
+        try:
+            _reranker_instance = OnnxReranker(
+                str(onnx_path),
+                settings.RERANKER_MODEL_NAME,
+                max_length=settings.RERANKER_MAX_LENGTH,
+                micro_batch=settings.RERANKER_ONNX_MICRO_BATCH,
+            )
+            logger.info(f"[Reranker] ONNX INT8 已加载: {onnx_path} "
+                        f"max_length={settings.RERANKER_MAX_LENGTH} "
+                        f"micro_batch={settings.RERANKER_ONNX_MICRO_BATCH}")
+            return _reranker_instance
+        except Exception as e:
+            logger.warning(f"[Reranker] ONNX 加载失败，回退 FlagReranker: {e}")
+
     try:
         from FlagEmbedding import FlagReranker
         _reranker_instance = FlagReranker(
@@ -205,6 +324,18 @@ def _rerank_with_cross_encoder(reranker, query: str, docs, top_k: int) -> List[T
 
     scored = list(zip(docs, raw_scores))
     scored.sort(key=lambda x: x[1], reverse=True)
+
+    # 最低分截断：近零分片段是跨品类噪声（见消融报告 8.8），不进入证据；
+    # 全部低于下限时兜底保留 top1，避免把空上下文交给答案生成。
+    floor = settings.RERANKER_MIN_SCORE
+    if floor > 0:
+        kept = [(d, s) for d, s in scored if s >= floor]
+        if not kept:
+            kept = scored[:1]
+        if len(kept) < len(scored):
+            logger.debug(f"[Reranker] 最低分截断: {len(scored)} -> {len(kept)}  "
+                         f"floor={floor}")
+        scored = kept
     return scored[:top_k]
 
 

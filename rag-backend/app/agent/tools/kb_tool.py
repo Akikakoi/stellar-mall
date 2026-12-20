@@ -7,7 +7,13 @@ from langchain_core.tools import tool
 from app.config import settings
 from app.core.logger import logger
 from app.rag.chains import _fix_garbled_tags
-from app.rag.retriever import _get_all_docs_cached, _matches_tag_filter, hybrid_retrieve, rerank
+from app.rag.retriever import (
+    _get_all_docs_cached,
+    _matches_tag_filter,
+    hybrid_retrieve_with_info,
+    rerank,
+    should_rerank,
+)
 
 
 def _clean_product_name(doc_name: str) -> str:
@@ -30,6 +36,17 @@ def _clean_product_name(doc_name: str) -> str:
     return name
 
 
+def _meta_product_name(meta: dict | None) -> str:
+    """从 chunk metadata 取商品/文档名：KB 文档用 doc_name，商城同步 chunk 用 name。
+
+    此前只读 doc_name 会把 mall_spu 片段标成“未知文档”，导致多型号上下文失去
+    商品归属、LLM 把相邻型号参数写到用户所问型号上（R19/R20）。
+    """
+    meta = meta or {}
+    raw = meta.get("doc_name") or meta.get("name") or ""
+    return _clean_product_name(str(raw))
+
+
 def _kb_search_impl(query: str, top_k: int = 5, tags_filter: Optional[List[str]] = None,
                     use_rerank: bool = True) -> dict:
     """知识库检索实现。
@@ -41,11 +58,15 @@ def _kb_search_impl(query: str, top_k: int = 5, tags_filter: Optional[List[str]]
     try:
         # 召回数取 max(精排数, 配置召回数)：top_k=20 的单产品属性查询若只召回
         # RETRIEVER_TOP_K=12 条，精排窗口反而大于召回窗口，候选不足
-        recalled = hybrid_retrieve(query, top_k=max(top_k, settings.RETRIEVER_TOP_K),
-                                   tags_filter=tags_filter)
-        if use_rerank:
+        recalled, gate_info = hybrid_retrieve_with_info(
+            query, top_k=max(top_k, settings.RETRIEVER_TOP_K), tags_filter=tags_filter)
+        if use_rerank and should_rerank(gate_info):
             ranked = rerank(query, recalled, top_k=top_k)
         else:
+            if use_rerank:
+                logger.info(f"[kb_search_tool] 精排门控跳过: query={query[:30]}... "
+                            f"top1_agree={gate_info.get('top1_agree')} "
+                            f"margin={gate_info.get('bm25_margin_pct', 0):.1f}%")
             # 未精排：1/(rank+1) 只是名次折算的相对分，不是相关性概率
             ranked = [(doc, 1.0 / (i + 1)) for i, doc in enumerate(recalled[:top_k])]
         return _ranked_to_result(query, ranked)
@@ -94,7 +115,7 @@ def kb_specs_for_products(query: str, product_names: List[str],
         # 的子串，会参与下面的双向子串匹配导致误命中，必须跳过。
         group_docs = defaultdict(list)
         for d in raw_docs:
-            cname = _clean_product_name(str((d.metadata or {}).get("doc_name", "")))
+            cname = _meta_product_name(d.metadata)
             n = _norm_name(cname)
             if not n:
                 continue
@@ -181,7 +202,7 @@ def _ranked_to_result(query: str, ranked) -> dict:
         meta = doc.metadata or {}
         sources.append({
             "id": i,
-            "doc_name": _clean_product_name(str(meta.get("doc_name", "未知文档"))),
+            "doc_name": _meta_product_name(meta) or "未知文档",
             "chunk_index": int(meta.get("chunk_index", 0)),
             "page": meta.get("page"),
             "content": doc.page_content,
@@ -229,7 +250,7 @@ def kb_spec_compare(query: str, tags_filter: List[str], spec_keywords: List[str]
             if hits > 0:
                 scored.append((doc, hits))
             else:
-                prod = _clean_product_name(str(doc.metadata.get("doc_name", "")))
+                prod = _meta_product_name(doc.metadata)
                 if prod not in unscored_by_product:
                     unscored_by_product[prod] = doc
 
@@ -237,8 +258,7 @@ def kb_spec_compare(query: str, tags_filter: List[str], spec_keywords: List[str]
         # 解决某些产品文档用词（如"电池"而非"电池容量"）不匹配关键词被整版排除的问题
         products_in_scored = set()
         for doc, hits in scored:
-            products_in_scored.add(
-                _clean_product_name(str(doc.metadata.get("doc_name", ""))))
+            products_in_scored.add(_meta_product_name(doc.metadata))
         for prod, doc in unscored_by_product.items():
             if prod not in products_in_scored:
                 scored.append((doc, 0))
@@ -252,7 +272,7 @@ def kb_spec_compare(query: str, tags_filter: List[str], spec_keywords: List[str]
         # 3) 按产品分组，每个产品取命中数最高的前 per_product 个 chunk
         product_chunks = defaultdict(list)
         for doc, hits in scored:
-            product_name = _clean_product_name(str(doc.metadata.get("doc_name", "")))
+            product_name = _meta_product_name(doc.metadata)
             product_chunks[product_name].append((doc, hits))
 
         # 4) 每个产品内按命中数排序，取 top N

@@ -41,6 +41,8 @@ markdown==3.7
 
 # Rerank
 FlagEmbedding==1.2.11
+# ONNX INT8 精排推理；模型导出另需 onnx==1.23.2（见 scripts/ablation_v3/export_reranker_onnx.py）
+onnxruntime==1.25.0
 
 # HTTP client
 httpx==0.27.2
