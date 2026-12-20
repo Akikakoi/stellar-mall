@@ -6,11 +6,30 @@ import json
 import re
 import time
 from contextvars import ContextVar
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.agent.metrics import record_intent
+from app.agent.node_helpers import (
+    _build_tool_context,
+    _evidence_keys,
+    _extract_product_ids,
+    _extract_spec_attrs,
+    _format_recent_history,
+    _has_usable_evidence,
+    _resolve_query_tags,
+)
+from app.agent.node_parsers import (
+    _cart_listing_from_history,
+    _extract_after_sales_type,
+    _extract_cart_item_id,
+    _extract_checked,
+    _extract_order_id,
+    _extract_qty,
+    _extract_reason,
+    _extract_sku_id,
+)
 from app.agent.prompts import (
     AGENT_SYSTEM_PROMPT,
     CONTEXT_REWRITE_PROMPT,
@@ -114,110 +133,6 @@ def _get_last_user_query(state: AgentState) -> str:
     return ""
 
 
-def _format_recent_history(messages: list, max_turns: int = 6) -> str:
-    """把最近 max_turns 条 Human/AIMessage 拼成对话文本，用于上下文提示。
-
-    返回示例：
-        用户: 帮我把星耀 X100 Pro Max 的 16+512G 加入购物车
-        客服: 请问对应的 SKU 编号是多少呢？
-    """
-    if not messages:
-        return "（无）"
-    lines = []
-    for msg in messages[-(max_turns * 2):]:  # 用户+客服算 1 turn
-        if isinstance(msg, HumanMessage):
-            content = msg.content if isinstance(msg.content, str) else str(msg.content)
-            lines.append(f"用户: {content}")
-        elif isinstance(msg, AIMessage):
-            content = msg.content if isinstance(msg.content, str) else str(msg.content)
-            # 截断过长的 AI 回复，避免提示词膨胀
-            if len(content) > 300:
-                content = content[:300] + "…"
-            lines.append(f"客服: {content}")
-    return "\n".join(lines) if lines else "（无）"
-
-
-# 规格属性关键词映射表：用户问题中的属性词 → 知识库查询关键词
-_SPEC_ATTR_KEYWORDS = {
-    "充电": "充电功率 有线快充 电池容量 快充 电池 充电",
-    "充电功率": "充电功率 有线快充 快充 充电",
-    "续航": "电池容量 快充速度 电池 续航",
-    "电池": "电池容量 有线快充 电池 快充 mAh Wh",
-    "屏幕": "屏幕 分辨率 刷新率 显示 英寸",
-    "拍照": "摄像头 像素 拍照 摄影 镜头",
-    "像素": "摄像头 像素 镜头",
-    "处理器": "处理器 芯片 CPU 核心 核",
-    "芯片": "处理器 芯片 CPU 核心",
-    "内存": "内存 RAM",
-    "存储": "存储 ROM",
-    "重量": "机身尺寸 重量",
-    "尺寸": "机身尺寸 重量",
-}
-
-
-def _extract_spec_attrs(query: str) -> str:
-    """从用户问题中提取要比较的规格属性关键词。
-
-    例如："哪一款手机充电功率最高" → "充电功率 有线快充"
-        "哪个笔记本屏幕最好" → "屏幕 分辨率 刷新率"
-    """
-    query = normalize_query_text(query)
-    found = set()
-    for kw, attrs in _SPEC_ATTR_KEYWORDS.items():
-        if kw in query:
-            for a in attrs.split():
-                found.add(a)
-    return " ".join(sorted(found))
-
-
-# 用户问题中的品类关键词 → KB 文档 tags 值（用于知识库 tags_filter 过滤）
-_QUERY_CATEGORY_TO_TAG = {
-    "手机": "智能手机",
-    "平板": "平板电脑",
-    "平板电脑": "平板电脑",
-    "笔记本": "笔记本电脑",
-    "笔记本电脑": "笔记本电脑",
-    "手表": "智能穿戴",
-    "手环": "智能穿戴",
-    "耳机": "智能穿戴",
-    "眼镜": "智能穿戴",
-    "戒指": "智能穿戴",
-    "健康监测": "智能穿戴",
-    "睡眠监测": "智能穿戴",
-    "穿戴": "智能穿戴",
-    "路由": "其他",
-    "充电器": "其他",
-    "充电宝": "其他",
-    "移动电源": "其他",
-    # 产品线名：问题里没有“笔记本/手环”等品类词时，用型号词补出品类，
-    # 避免同一问题的原句与改写句走不同的检索路径（证据集合因此不一致）。
-    "airbook": "笔记本电脑",
-    "probook": "笔记本电脑",
-    "gamepro": "笔记本电脑",
-    "creator": "笔记本电脑",
-    "book": "笔记本电脑",
-    "tab": "平板电脑",
-    "band": "智能穿戴",
-    "watch": "智能穿戴",
-    "smartring": "智能穿戴",
-    "buds": "智能穿戴",
-    "glasses": "智能穿戴",
-}
-
-
-def _resolve_query_tags(query: str) -> list | None:
-    """从用户问题中提取产品品类，映射为 KB 文档的 tags 值列表，用于 tags_filter 过滤。
-
-    例如："哪一款手机充电功率更高" → ["智能手机"]
-        "哪个笔记本屏幕最好" → ["笔记本电脑"]
-        "平板电脑哪款最便宜" → ["平板电脑"]
-    """
-    query_lower = normalize_query_text(query).lower()
-    for kw, tag in sorted(_QUERY_CATEGORY_TO_TAG.items(), key=lambda x: len(x[0]), reverse=True):
-        if kw.lower() in query_lower:
-            return [tag]
-    return None
-
 
 # 规则快路径：字面意图极其明确的指令式表达直接判定，跳过 LLM 调用。
 # 设计原则：宁缺毋滥——只收录"看到这几个字就必然是这个意图"的表达，
@@ -318,6 +233,43 @@ def _rule_intent(text: str) -> str:
 def _should_reclassify(intent: str, has_history: bool, rewrite_enabled: bool) -> bool:
     """是否执行 other 兜底重分类。指代改写开关关闭时任何路径都不得改写。"""
     return intent == "other" and has_history and rewrite_enabled
+
+
+# 生产指代改写触发正则（check_params_node 与触发审计脚本共用；勿在别处复制）
+_PRONOUN_TRIGGER_RE = re.compile(
+    r"(?<![其这那])它|(?<![其])他的|她的|该款|此款"
+    r"|这款|那款|这台|那台|该机|同款|这个|那个"
+)
+
+
+def _needs_pronoun_rewrite(query: str) -> bool:
+    """查询是否含回指线索，命中才进入 _resolve_pronoun。"""
+    return bool(_PRONOUN_TRIGGER_RE.search(query or ""))
+
+
+# 宽触发补充：有对话历史时，完全不含产品实体的省略追问（如“有免安装的台式款吗”）
+# 也交给改写；带品牌/型号/字母数字/品类词的查询视为自包含，不额外触发。
+_ENTITY_BRAND_RE = re.compile(r"星耀|极净|逸彩|御风|清逸|苍穹|灵耀|星域|玉米")
+_ENTITY_ASCII_RE = re.compile(r"[a-z0-9]")
+
+
+def _query_has_product_entity(query: str) -> bool:
+    text = normalize_query_text(query or "").lower()
+    if not text:
+        return False
+    if _ENTITY_BRAND_RE.search(text) or _ENTITY_ASCII_RE.search(text):
+        return True
+    return _resolve_query_tags(text) is not None
+
+
+def _needs_entityless_rewrite(query: str) -> bool:
+    text = (query or "").strip()
+    return bool(text) and not _query_has_product_entity(text)
+
+
+def _needs_rewrite_trigger(query: str) -> bool:
+    """生产改写触发总入口：回指线索优先，无实体的省略追问兜底。"""
+    return _needs_pronoun_rewrite(query) or _needs_entityless_rewrite(query)
 
 
 def _confirmation_history_query(state: AgentState, intent: str, query: str) -> str:
@@ -503,6 +455,7 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
     intent = state.get("intent", "other")
     query = normalize_query_text(_get_last_user_query(state))
     tool_name = INTENT_TO_TOOL.get(intent)
+    resolved_query = None
 
     # 用户明确要求使用知识库时，强制走 kb_search，避免被"比较/搜索"意图带偏到商城 API
     kb_override = False
@@ -516,6 +469,20 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
         ).strip()
         if cleaned:
             query = cleaned
+
+    # 指代消解放在规格路由之前：先还原“它/这款/无实体省略追问”的实体，
+    # 再按还原后的问句判定品类标签与是否走规格检索（否则 R03 类追问会在
+    # 改写前丢掉“洗碗机/平板”等品类词，误路由到 product_search）。
+    if (settings.QUERY_REWRITE_ENABLED
+            and tool_name in ("kb_search", "product_search")
+            and state.get("messages")):
+        history_text = _format_recent_history(state.get("messages", []), max_turns=6)
+        if history_text and history_text != "（无）" and _needs_rewrite_trigger(query):
+            rewritten = _resolve_pronoun(query, history_text)
+            if rewritten and rewritten != query:
+                logger.info(f"[CheckParams] 指代消解: {query!r} -> {rewritten!r}")
+                query = rewritten
+                resolved_query = query
 
     # 规格参数比较/筛选类问题应直接走知识库（product_consult），而不是商城搜索（product_search）
     # 原因：Mall API 的 /user/spu/page?name= 对自然语言整句搜索效果差，
@@ -547,6 +514,8 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
             r'.*(\d+\s*(?:mAh|毫安)|\d+\s*W|快充|无线充|eSIM|存储卡|扩容|ECG|心电图|血压|心率|血氧|防水|芯片|处理器|续航|健康监测|睡觉|睡眠).*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*',
             # 品类词在前、规格词与问法在后："手机快充有哪些" / "平板支持扩容的有哪几款"
             r'.*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*(快充|充电|续航|屏幕|像素|内存|存储|存储卡|扩容|防水|eSIM|ECG|心电图|血压|心率|血氧|芯片|处理器).*(有哪些|哪几款|哪些|推荐|哪款|哪个|什么).*',
+            # 品类/属性存在性与容量询问：“有免安装的台式洗碗机吗，能洗几套”
+            r'(有没有|有).*(免安装|台式|嵌入|容量|几套|几升|多少升|能洗|能烘|能装|能放|除菌|噪音|吸力).*(吗|么|呢|几|多少)',
             # 问法在前、品类词与规格词在后："哪些平板电脑可以插存储卡来扩容"
             r'.*(有哪些|哪几款|哪些|推荐|哪款|哪个|什么).*(手机|平板|笔记本|手表|手环|耳机|戒指|设备|穿戴|充电器|充电宝|路由器|移动电源).*(快充|充电|续航|屏幕|像素|内存|存储|存储卡|扩容|防水|eSIM|ECG|心电图|血压|心率|血氧|芯片|处理器).*',
         ]
@@ -559,20 +528,6 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
 
     if not tool_name or tool_name not in TOOL_REQUIRED_PARAMS:
         return {"missing_params": [], "current_tool": tool_name}
-
-    # 指代消解：查询含"它/他/她/该款"等回指词且存在对话历史时，结合历史改写为自包含查询
-    # （追问场景："它的拍照怎么样" -> "星耀 X200 5G 影像旗舰的拍照怎么样"）
-    if (settings.QUERY_REWRITE_ENABLED
-            and tool_name in ("kb_search", "product_search")
-            and state.get("messages")):
-        history_text = _format_recent_history(state.get("messages", []), max_turns=6)
-        if history_text and history_text != "（无）" and re.search(
-                r"(?<![其这那])它|(?<![其])他的|她的|该款|此款"
-                r"|这款|那款|这台|那台|该机|同款|这个|那个", query):
-            rewritten = _resolve_pronoun(query, history_text)
-            if rewritten and rewritten != query:
-                logger.info(f"[CheckParams] 指代消解: {query!r} -> {rewritten!r}")
-                query = rewritten
 
     required_params = TOOL_REQUIRED_PARAMS[tool_name]["required"]
     collected = state.get("required_params", {})
@@ -735,92 +690,9 @@ def check_params_node(state: AgentState) -> Dict[str, Any]:
         "current_tool": tool_name,
         "intent": "product_consult" if kb_override else intent,
         "kb_tags_filter": kb_tags_filter,
+        "resolved_query": resolved_query,
     }
 
-
-def _extract_qty(query: str) -> int | None:
-    """从用户消息中提取目标数量（"改成 3"、"调整为2件"、"数量 5"）。"""
-    patterns = [
-        r"(?:数量|件数)[^0-9]{0,6}?([0-9]+)",
-        r"(?:改成?|改为|调整为|设为|设置成?|变成)\s*([0-9]+)",
-        r"([0-9]+)\s*件",
-    ]
-    for pat in patterns:
-        m = re.search(pat, query or "")
-        if m:
-            n = int(m.group(1))
-            if 1 <= n <= 999:
-                return n
-    return None
-
-
-def _extract_checked(query: str) -> int | None:
-    """从用户消息中提取勾选状态（"取消勾选"→0，"勾选/选中"→1）。"""
-    if re.search(r"取消勾选|取消选择|不勾选", query or ""):
-        return 0
-    if re.search(r"勾选|选中|打勾", query or ""):
-        return 1
-    return None
-
-
-def _extract_order_id(query: str, messages: list) -> str | None:
-    """从用户消息中提取订单号。"""
-    import re
-    pattern = r'(?:订单号|单号|order[ _-]?no?|ORDER|NO)[：: ]*([A-Za-z0-9]{6,})'
-    m = re.search(pattern, query, re.IGNORECASE)
-    if m:
-        return m.group(1)
-    # 短数字订单 ID（如“订单87”）：完整订单号已被上面的 6+ 位规则接住，
-    # 这里只接受 1~9 位纯数字，避免把“订单满100减10”里的金额当成订单 ID。
-    pattern_short = r'(?:订单号|订单|订单id|order[ _-]?id)[：: #]*([0-9]{1,9})(?![0-9])'
-    m_short = re.search(pattern_short, query, re.IGNORECASE)
-    if m_short:
-        return m_short.group(1)
-    pattern2 = r'\b([A-Z]{2,}\d{8,}|\d{10,20})\b'
-    m2 = re.search(pattern2, query)
-    if m2:
-        return m2.group(1)
-    for msg in reversed(messages[-6:]):
-        if isinstance(msg, HumanMessage):
-            content = msg.content if isinstance(msg.content, str) else str(msg.content)
-            m = re.search(pattern, content, re.IGNORECASE)
-            if m:
-                return m.group(1)
-    return None
-
-
-def _extract_after_sales_type(query: str) -> str | None:
-    """从用户问题中提取售后类型。"""
-    q = query.lower()
-    if "退款" in q or "退钱" in q or "refund" in q:
-        return "refund"
-    if "退货" in q or "退回" in q or "return" in q:
-        return "return"
-    if "换货" in q or "换一个" in q or "exchange" in q:
-        return "exchange"
-    # 仅提到「售后/维修/质量」时无法判断具体类型，返回 None 让 check_params 追问
-    return None
-
-
-def _extract_reason(query: str) -> str | None:
-    """从用户问题中提取售后原因。"""
-    if len(query) > 5 and ("质量" in query or "坏了" in query or "不行" in query
-                          or "不合适" in query or "不想要" in query or "色差" in query):
-        return query[:100]
-    return None
-
-
-def _cart_listing_from_history(messages: list) -> list[str]:
-    """从最近一轮客服清单消息（"1. XX ×2（编号 56）…"）恢复购物车条目 ID 顺序。
-    state["cart_listing"] 只活在单次图执行内，跨轮次要靠历史消息重建。"""
-    for msg in reversed(messages):
-        if isinstance(msg, AIMessage):
-            content = msg.content if isinstance(msg.content, str) else ""
-            if "编号" in content:
-                ids = re.findall(r"编号[:：]?\s*(\d+)", content)
-                if ids:
-                    return ids
-    return []
 
 
 def _auto_resolve_cart_item(state: AgentState) -> dict:
@@ -942,21 +814,6 @@ def _resolve_pronoun(query: str, history_text: str) -> str:
         logger.warning(f"指代消解失败，用原查询: {e}")
         return query
 
-
-def _extract_cart_item_id(query: str, messages: list) -> str | None:
-    """从用户消息中提取购物车商品ID。"""
-    import re
-    # 匹配 "第N个" 或 "商品ID: N" 或纯数字ID
-    patterns = [
-        r'第\s*(\d+)\s*个',
-        r'(?:购物车)?(?:商品)?ID[：: ]*(\d+)',
-        r'编号[：: ]*(\d+)',
-    ]
-    for pat in patterns:
-        m = re.search(pat, query)
-        if m:
-            return m.group(1)
-    return None
 
 
 def _auto_resolve_sku(state: AgentState) -> str | None:
@@ -1097,42 +954,6 @@ def _auto_resolve_spu(state: AgentState) -> str | None:
         return None
     spu_id = data[0].get("spu_id") or data[0].get("id")
     return str(spu_id) if spu_id else None
-
-
-def _extract_sku_id(query: str, messages: list) -> str | None:
-    """从用户消息中提取 SKU 编号。
-
-    支持以下场景：
-    1. 显式表达：'SKU 编号 12' / 'sku_id=12' / '第 12 个' / '编号 12'
-    2. 隐式回答：上一条客服消息询问了 SKU 编号，而用户用纯数字回答（"2"/"12"），
-       此时数字即视为 SKU 编号
-    """
-    import re
-
-    # 1) 显式匹配
-    explicit_patterns = [
-        r'SKU\s*(?:编号|ID|id)[：: =]*\s*(\d+)',
-        r'sku[_-]?id[：: =]*\s*(\d+)',
-        r'(?:SKU|sku)\s*[：: ]*\s*(\d+)',
-        r'第\s*(\d+)\s*个(?:SKU|sku)?',
-        r'编号[：: ]*(\d+)',
-    ]
-    for pat in explicit_patterns:
-        m = re.search(pat, query, re.IGNORECASE)
-        if m:
-            return m.group(1)
-
-    # 2) 隐式回答：纯数字 + 上一轮客服在追问 SKU
-    if re.fullmatch(r'\s*\d{1,12}\s*', query):
-        # 查找最近一条客服消息
-        for msg in reversed(messages[-4:]):
-            if isinstance(msg, AIMessage):
-                content = msg.content if isinstance(msg.content, str) else str(msg.content)
-                if "SKU" in content or "sku" in content or "规格编号" in content:
-                    return query.strip()
-                # 客服消息中没有 SKU 相关字样，停止查找
-                return None
-    return None
 
 
 def ask_params_node(state: AgentState) -> Dict[str, Any]:
@@ -1436,71 +1257,15 @@ def _tool_execution_impl(state: AgentState) -> Dict[str, Any]:
         return {"tool_results": {"success": False, "message": f"工具执行失败: {str(e)}"}}
 
 
-def _evidence_keys(tool_result: dict) -> List[str]:
-    """证据内容的稳定指纹：忽略分数、顺序、问句和提示文本，覆盖完整工具结果。"""
-    if not isinstance(tool_result, dict) or not tool_result:
-        return []
-
-    def normalize(value, root=False):
-        if isinstance(value, dict):
-            # 来源条目里的 id 是展示序号（随召回顺序变化），不是证据内容；
-            # 商品数据的 id 是 SPU 主键，仍保留在指纹里。
-            is_source = "content" in value and ("doc_name" in value or "chunk_index" in value)
-            return {k: normalize(v) for k, v in value.items()
-                    if k != "score"
-                    and not (root and k in ("query", "message"))
-                    and not (is_source and k == "id")}
-        if isinstance(value, list):
-            items = [normalize(item) for item in value]
-            return sorted(items, key=lambda item: json.dumps(
-                item, sort_keys=True, ensure_ascii=False, default=str))
-        return value
-
-    canonical = json.dumps(normalize(tool_result, root=True), sort_keys=True,
-                           ensure_ascii=False, default=str)
-    return [hashlib.sha256(canonical.encode()).hexdigest()]
-
-
-def _extract_product_ids(tool_result: dict) -> List[int]:
-    """从工具结果中提取商品 ID 列表（用于缓存精准失效）。"""
-    ids = []
-    try:
-        data = tool_result.get("data", {})
-        if isinstance(data, dict):
-            items = data.get("records", data.get("list", []))
-            if isinstance(items, list):
-                for item in items:
-                    if isinstance(item, dict):
-                        for key in ("spu_id", "id", "sku_id"):
-                            if key in item:
-                                ids.append(int(item[key]))
-                                break
-        # 知识库搜索结果
-        sources = tool_result.get("sources", [])
-        for s in sources:
-            if isinstance(s, dict) and "spu_id" in s:
-                ids.append(int(s["spu_id"]))
-    except Exception:
-        pass
-    return list(set(ids)) if ids else None
-
-
-def _has_usable_evidence(tool_name: Optional[str], tool_result: Any) -> bool:
-    """回答缓存是否具备可复用证据：空搜索结果不读也不写，避免负向缓存。"""
-    if not isinstance(tool_result, dict):
-        return True
-    if tool_name == "kb_search":
-        return bool(tool_result.get("sources"))
-    if tool_name == "product_search":
-        return bool(tool_result.get("data"))
-    return True
-
 
 def generate_answer_node(state: AgentState) -> Dict[str, Any]:
     """回答生成节点：根据工具结果生成最终回答。"""
     intent = state.get("intent", "other")
     tool_result = state.get("tool_results", {})
     query = _get_last_user_query(state)
+    # 回答提示使用完成指代/省略改写后的自包含查询，避免上下文已还原但模型
+    # 只看到原始追问（如“它的处理器……”）而反问型号或绑定到相邻型号。
+    answer_query = state.get("resolved_query") or query
 
     # 如果已有预生成的 final_answer（如 check_params 因 SKU 解析失败直接返回的），直接使用
     preset_answer = state.get("final_answer", "")
@@ -1602,6 +1367,7 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
             "- 回答中所有数字（功率、容量、价格、尺寸等）必须**严格等于**工具返回的数值，不得修改哪怕 1 个数字\n"
             "- 如果用户问「有没有 200W 快充」但工具返回的数据里没有任何产品标注 200W，只能回答「没有，最高 XXW」\n"
             "- 商品名称必须与工具返回 100% 一致，禁止近音字替换\n"
+            "- 用户点名商品时，只能使用来源标题/商品名与该商品一致的片段；不得把同系列或同品类其他型号的参数写到它名下，也不得替换成相邻型号\n"
             "- 不存在的数据写「暂无」，禁止编造\n"
         )
 
@@ -1621,7 +1387,7 @@ def generate_answer_node(state: AgentState) -> Dict[str, Any]:
                     f"如果你在数据中确实没有找到该规格，请如实告知用户，不要编造。\n\n{context}"
                 )
 
-        user_msg = HumanMessage(content=f"""用户问题：{query}
+        user_msg = HumanMessage(content=f"""用户问题：{answer_query}
 
 工具返回结果：
 {context}
@@ -1738,273 +1504,6 @@ def _handle_small_talk(state: AgentState) -> Dict[str, Any]:
             "suggestions": rule_suggestions("small_talk"),
         }
 
-
-def _sanitize_error_message(raw_msg: str) -> str:
-    """清洗技术错误信息，去掉 Python 异常和英文提示，转为用户友好的中文描述。"""
-    import re
-
-    msg = raw_msg or ""
-
-    # 1. 去掉常见 Python 异常堆栈
-    msg = re.sub(r'invalid literal for int\(\) with base 10[^:]*:?\s*[\'"]?[^\'"]*[\'"]?',
-                 "数据类型错误", msg)
-    msg = re.sub(r"unsupported operand type\(s\)[^:]*:?\s*'[^']*'\s*(and|&)\s*'[^']*'",
-                 "参数类型不匹配", msg)
-    msg = re.sub(r"KeyError:\s*'[^']*'", "数据字段缺失", msg)
-    msg = re.sub(r"ValueError[:\s]*[^,\.]*", "数据格式错误", msg)
-    msg = re.sub(r"TypeError[:\s]*[^,\.]*", "参数类型不匹配", msg)
-    msg = re.sub(r"AttributeError[:\s]*[^,\.]*", "数据字段缺失", msg)
-    msg = re.sub(r"ConnectionError[^,\.]*", "网络连接失败", msg)
-    msg = re.sub(r"TimeoutError[^,\.]*", "请求超时", msg)
-    msg = re.sub(r"HTTP\s*\d{3}[:\s]*[^,\.]*", "商城服务异常", msg)
-    msg = re.sub(r"工具执行失败[:\s]*", "", msg)
-
-    # 2. 去掉残存的英文和路径信息
-    msg = re.sub(r"'[a-z_]+\.[a-z_]+'", "", msg)
-    msg = re.sub(r"in\s+\w+\.py", "", msg).strip()
-
-    # 3. 兜底：如果清洗后仍然很长或全是英文，给一个通用提示
-    if not msg or len(msg) > 200:
-        msg = "系统暂时无法处理您的请求"
-
-    # 4. 美化
-    msg = msg.strip().rstrip(".。")
-    return msg if msg else "系统暂时无法处理您的请求"
-
-
-# 方案B：传给答案 LLM 的 KB 上下文精简预算（降低上下文体积→加快生成、省 token）
-_KB_CTX_MAX_SOURCES = 10   # 最多进入 prompt 的 source 条数
-_KB_CTX_MAX_PER_DOC = 2    # 每个商品最多保留的 chunk 条数
-_KB_CTX_MAX_CHARS = 500    # 每条 content 最多保留的字符数
-
-
-def _trim_kb_sources(sources: list, product_names: list | None = None) -> list:
-    """精简知识库来源：相关度降序、每商品限量、单条截断，控制答案 LLM 的上下文体积。
-
-    如果工具返回了 product_names，先保证每个商品至少有一条来源进入上下文。
-    否则高相关度的热门机型可能挤掉用户真正问的那款（C03：Flip 的充电片段排在第 11 位，
-    原来 top10 截断会把它丢掉，导致模型回答“资料里没有”）。
-    """
-    ordered = sorted(sources, key=lambda x: x.get("score", 0), reverse=True)
-    picked: list = []
-    picked_ids: set = set()
-    seen: dict = {}
-
-    def add(src) -> bool:
-        if id(src) in picked_ids or len(picked) >= _KB_CTX_MAX_SOURCES:
-            return False
-        doc = src.get("doc_name", "") or "未知"
-        if seen.get(doc, 0) >= _KB_CTX_MAX_PER_DOC:
-            return False
-        seen[doc] = seen.get(doc, 0) + 1
-        picked_ids.add(id(src))
-        picked.append(src)
-        return True
-
-    if product_names:
-        for name in product_names:
-            for src in ordered:
-                if id(src) in picked_ids:
-                    continue
-                doc = src.get("doc_name", "") or "未知"
-                if doc == name or name in doc or doc in name:
-                    add(src)
-                    break
-            if len(picked) >= _KB_CTX_MAX_SOURCES:
-                break
-
-    for src in ordered:
-        if len(picked) >= _KB_CTX_MAX_SOURCES:
-            break
-        add(src)
-
-    trimmed = []
-    for src in picked:
-        content = src.get("content", "")
-        if len(content) > _KB_CTX_MAX_CHARS:
-            content = content[:_KB_CTX_MAX_CHARS] + "……"
-        item = dict(src)
-        item["content"] = content
-        trimmed.append(item)
-    return trimmed
-
-
-def _build_tool_context(tool_result: Any, intent: str) -> str:
-    """把工具结果格式化为上下文文本。"""
-    if not tool_result:
-        return "（无结果）"
-
-    if isinstance(tool_result, dict):
-        if not tool_result.get("success", True):
-            # 清洗技术错误信息，转为用户友好提示
-            raw_msg = tool_result.get("message", "未知错误")
-            clean_msg = _sanitize_error_message(raw_msg)
-            return f"⚠️ 操作未成功：{clean_msg}\n（请用友好的语气告知用户，不要暴露任何技术细节或英文异常信息）"
-
-        if intent == "product_consult":
-            sources = tool_result.get("sources", [])
-            if not sources:
-                return "（知识库中没有找到相关内容）"
-            lines = []
-            # 枚举模式：附加产品总数信息，帮助 LLM 准确回答"一共有几款"
-            pc = tool_result.get("product_count")
-            if pc:
-                pn = tool_result.get("product_names", [])
-                lines.append(f"**知识库中该品类共有 {pc} 款产品：** {', '.join(pn[:20])}")
-                lines.append("")
-            for src in _trim_kb_sources(sources, tool_result.get("product_names") or []):
-                lines.append(f"--- 来源: {src.get('doc_name', '未知')}  相关度: {src.get('score', 0):.3f} ---")
-                lines.append(src.get("content", ""))
-            return "\n\n".join(lines)
-
-        elif intent == "order_query":
-            data = tool_result.get("data")
-            if tool_result.get("type") == "list":
-                orders = data or []
-                if not orders:
-                    return "（没有找到订单）"
-                lines = [f"共找到 {len(orders)} 个订单：\n"]
-                for i, o in enumerate(orders, 1):
-                    lines.append(f"**订单{i}：** {o.get('order_no', '')}")
-                    lines.append(f"- 状态：{o.get('status_text', '未知')}")
-                    lines.append(f"- 金额：¥{o.get('pay_amount', '0')}")
-                    lines.append(f"- 下单时间：{o.get('create_time', '')}")
-                    items = o.get("items", [])
-                    if items:
-                        item_names = [it.get("name", "") for it in items]
-                        lines.append(f"- 商品：{'、'.join(item_names)}")
-                    lines.append("")
-                return "\n".join(lines)
-            else:
-                if not data:
-                    return "（没有找到该订单）"
-                o = data
-                lines = [
-                    f"**订单号：** {o.get('order_no', '')}",
-                    f"**状态：** {o.get('status_text', '未知')}",
-                    f"**总金额：** ¥{o.get('total_amount', '0')}",
-                    f"**实付：** ¥{o.get('pay_amount', '0')}",
-                    f"**收货地址：** {o.get('address', '')}",
-                    f"**下单时间：** {o.get('create_time', '')}",
-                    "",
-                    "**订单明细：**",
-                ]
-                for item in o.get("items", []):
-                    lines.append(f"- {item.get('name', '')} ({item.get('sku_spec', '')}) × {item.get('quantity', 0)}  ¥{item.get('price', 0)}")
-                return "\n".join(lines)
-
-        elif intent == "after_sales":
-            if tool_result.get("success"):
-                return f"""售后申请提交成功！
-- 工单号：{tool_result.get('ticket_no', '')}
-- 关联订单：{tool_result.get('order_id', '')}
-- 售后类型：{tool_result.get('type_text', '')}
-- 原因：{tool_result.get('reason', '')}
-- 当前状态：{tool_result.get('status_text', '')}
-- 预计处理时间：1-3个工作日"""
-            else:
-                return f"售后申请失败：{tool_result.get('message', '未知原因')}"
-
-        elif intent == "cart_query":
-            data = tool_result.get("data")
-            if not data:
-                return "（购物车为空）"
-            lines = [
-                f"购物车共 {tool_result.get('count', 0)} 件商品，",
-                f"合计：¥{tool_result.get('total_price', '0')}",
-                "",
-            ]
-            for i, item in enumerate(data, 1):
-                checked_mark = "√" if item.get("checked") == 1 else "○"
-                lines.append(f"{checked_mark} {i}. {item.get('spu_name', '')} ({item.get('sku_specs', '')})")
-                lines.append(f"   × {item.get('qty', 0)}  ¥{item.get('sku_price', '0')}  小计：¥{item.get('subtotal', '0')}")
-                lines.append("")
-            return "\n".join(lines)
-
-        elif intent == "cart_add":
-            return tool_result.get("message", "")
-
-        elif intent == "wallet_query":
-            if not tool_result.get("success"):
-                return f"钱包查询失败：{tool_result.get('message', '未知错误')}"
-            lines = [
-                "**钱包账户信息：**",
-                f"- 当前余额：¥{tool_result.get('balance', '0')}",
-                f"- 冻结金额：¥{tool_result.get('frozen', '0')}",
-                f"- 累计充值：¥{tool_result.get('total_recharge', '0')}",
-                f"- 累计消费：¥{tool_result.get('total_consume', '0')}",
-            ]
-            return "\n".join(lines)
-
-        elif intent == "product_search":
-            data = tool_result.get("data")
-            kb_specs = tool_result.get("kb_specs")
-            if not data:
-                return f"（未找到与「{tool_result.get('query', '')}」相关的商品）"
-            lines = [tool_result.get("message", ""), ""]
-            for i, item in enumerate(data, 1):
-                lines.append(f"{i}. **{item.get('name', '')}**")
-                lines.append(f"   SPU编号：{item.get('id', '')}  |  价格区间：¥{item.get('min_price', '0')} ~ ¥{item.get('max_price', '0')}")
-                lines.append(f"   销量：{item.get('sale_count', 0)}  |  库存：{item.get('total_stock', 0)}")
-                lines.append("")
-
-            # 补充知识库中的规格参数（充电功率、电池等），帮助回答比较/筛选问题
-            if kb_specs:
-                lines.append("---")
-                lines.append("**知识库中相关商品的规格参数（用于回答比较类问题）：**")
-                lines.append("")
-                for src in kb_specs:
-                    doc_name = src.get("doc_name", "未知文档")
-                    matched = src.get("matched_product")
-                    prefix = f"📄 来源：{doc_name}"
-                    if matched:
-                        prefix += f"  |  对应商品：{matched}"
-                    lines.append(prefix)
-                    lines.append(src.get("content", ""))
-                    lines.append("")
-
-            return "\n".join(lines)
-
-        elif intent == "review_query":
-            data = tool_result.get("data")
-            if not data:
-                return "（暂无评价）"
-            lines = [tool_result.get("message", ""), ""]
-            for i, r in enumerate(data, 1):
-                stars = "★" * int(r.get("rating", 0)) + "☆" * (5 - int(r.get("rating", 0)))
-                lines.append(f"{i}. {r.get('nickname', '匿名用户')}  {stars}")
-                lines.append(f"   {r.get('content', '')}")
-                lines.append(f"   {r.get('create_time', '')}")
-                if r.get("reply"):
-                    lines.append(f"   ＞ 商家回复：{r.get('reply', '')}")
-                lines.append("")
-            return "\n".join(lines)
-
-        elif intent in ("cart_clear", "cart_delete", "cart_update"):
-            return tool_result.get("message", "")
-
-        elif intent == "cancel_order":
-            return tool_result.get("message", "")
-
-        elif intent == "confirm_receipt":
-            return tool_result.get("message", "")
-
-        elif intent == "favorite_query":
-            data = tool_result.get("data")
-            if not data:
-                return "（收藏夹为空）"
-            lines = [
-                f"收藏夹共 {tool_result.get('count', 0)} 件商品：",
-                "",
-            ]
-            for i, item in enumerate(data, 1):
-                lines.append(f"{i}. **{item.get('spu_name', '')}**")
-                lines.append(f"   SPU编号：{item.get('spu_id', '')}  |  最低价：¥{item.get('min_price', '0')}")
-                lines.append(f"   收藏时间：{item.get('create_time', '')}")
-                lines.append("")
-            return "\n".join(lines)
-
-    return str(tool_result)
 
 
 def route_after_intent(state: AgentState) -> str:

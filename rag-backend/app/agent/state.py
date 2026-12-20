@@ -10,6 +10,7 @@ class AgentState(TypedDict, total=False):
     uses_react: Optional[bool]        # 是否走 ReAct 真流式（other 场景）
     agent_thought: Optional[str]      # ReAct/智能体思考过程
     required_params: dict
+    resolved_query: Optional[str]    # 完成指代/省略改写后的自包含查询（供回答生成提示使用）
     missing_params: List[str]
     current_tool: Optional[str]
     tool_results: dict

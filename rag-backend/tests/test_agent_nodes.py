@@ -201,6 +201,50 @@ def test_powerbank_number_normalization_routes_consistently():
         assert "20000mAh" in result["required_params"]["query"], query
 
 
+def test_explicit_category_beats_product_line_and_new_accessory_tags():
+    # v3 E4 S22/S29 修复：Tab Book 是平板，不应被 book 抢成笔记本；“车载充电器”在新文档标数码配件
+    q22 = "星耀 Tab Book 12.6 二合一平板的屏幕、键盘和电池快充规格是什么"
+    q29 = "星耀 100W 双口车载充电器的单口最大功率和接口配置是什么"
+    assert nodes._resolve_query_tags(q22) == ["平板电脑"]
+    assert nodes._resolve_query_tags(q29) == ["数码配件"]
+    assert nodes._resolve_query_tags("星耀 磁吸无线充电宝的容量是多少") == ["数码配件"]
+    assert nodes._resolve_query_tags("星耀 Tab Book 12.6 的键盘怎么样") == ["平板电脑"]
+    assert nodes._resolve_query_tags("星耀 100W 双口车载充电器怎么样") == ["数码配件"]
+    assert nodes.check_params_node(_state("product_consult", q22))["required_params"]["tags_filter"] == ["平板电脑"]
+    assert nodes.check_params_node(_state("product_consult", q29))["required_params"]["tags_filter"] == ["数码配件"]
+
+
+def test_rewrite_before_spec_routes_dishwasher_followup_to_kb(monkeypatch):
+    # R03：先指代/省略改写，再按改写后问句做规格路由与品类推断
+    monkeypatch.setattr(nodes.settings, "QUERY_REWRITE_ENABLED", True)
+    monkeypatch.setattr(nodes, "_resolve_pronoun",
+                        lambda query, history: "有免安装的台式洗碗机吗，能洗几套")
+    state = {
+        "messages": [HumanMessage(content="租房的厨房很小，想买一台洗碗机"),
+                     HumanMessage(content="有免安装的台式款吗，能洗几套")],
+        "intent": "product_search",
+        "user_id": 1, "mall_token": "t", "required_params": {},
+    }
+    res = nodes.check_params_node(state)
+    assert res["current_tool"] == "kb_search"
+    assert res["required_params"]["tags_filter"] == ["厨房小电"]
+    assert res["required_params"]["query"] == "有免安装的台式洗碗机吗，能洗几套"
+    assert res["required_params"]["top_k"] == 20
+    assert res["resolved_query"] == "有免安装的台式洗碗机吗，能洗几套"
+
+
+def test_mall_spu_chunk_uses_name_fallback_for_product_label():
+    from langchain_core.documents import Document
+
+    from app.agent.tools.kb_tool import _meta_product_name, _ranked_to_result
+
+    meta = {"source": "mall_spu", "name": "星耀 ThinkBook 16 商务本"}
+    assert _meta_product_name(meta) == "星耀 ThinkBook 16 商务本"
+    out = _ranked_to_result("q", [(Document(page_content="x", metadata=meta), 0.9)])
+    assert out["sources"][0]["doc_name"] == "星耀 ThinkBook 16 商务本"
+    assert out["sources"][0]["doc_name"] != "未知文档"
+
+
 def test_empty_search_evidence_is_not_cacheable():
     assert nodes._has_usable_evidence("kb_search", {"success": True, "sources": []}) is False
     assert nodes._has_usable_evidence("product_search", {"success": True, "data": []}) is False
