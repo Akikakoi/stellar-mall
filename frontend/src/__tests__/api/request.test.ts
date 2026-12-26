@@ -22,14 +22,15 @@ const mockUserLogout = vi.fn()
 const mockAdminLogout = vi.fn()
 const mockUserSetToken = vi.fn()
 const mockAdminSetToken = vi.fn()
-const mockUserRefreshToken = { get: () => 'user-refresh-mock', set: vi.fn() }
+const mockUserAuth = vi.hoisted(() => ({ token: 'user-token-mock', refreshToken: 'user-refresh-mock' }))
+const mockUserRefreshToken = { get: () => mockUserAuth.refreshToken, set: vi.fn() }
 const mockAdminRefreshToken = { get: () => 'admin-refresh-mock', set: vi.fn() }
 
 vi.mock('@/stores/user', () => ({
   useUserStore: () => ({
-    token: 'user-token-mock',
+    token: mockUserAuth.token,
     userId: 42,
-    refreshToken: 'user-refresh-mock',
+    refreshToken: mockUserAuth.refreshToken,
     setToken: mockUserSetToken,
     setRefreshToken: mockUserRefreshToken.set,
     logout: mockUserLogout
@@ -125,6 +126,8 @@ describe('request.js', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    mockUserAuth.token = 'user-token-mock'
+    mockUserAuth.refreshToken = 'user-refresh-mock'
   })
 
 describe('request module', () => {
@@ -399,6 +402,36 @@ describe('error interceptor', () => {
 
     expect(inst.post).toHaveBeenCalledWith('/admin/employee/refresh', { refreshToken: 'admin-refresh-mock' }, { __isRefresh: true })
     expect(mockAdminSetToken).toHaveBeenCalledWith('new-admin-access')
+  })
+
+  it('游客 HTTP 401（无 token/refreshToken）不刷新、不登出、不跳登录', async () => {
+    mockUserAuth.token = ''
+    mockUserAuth.refreshToken = ''
+    localStorage.removeItem('stellar_user_token')
+    const { inst, resErrFns } = getInstance('user')
+    const fn = resErrFns[0]
+    const error = {
+      response: { status: 401, data: { msg: '未登录' } },
+      config: { url: '/user/cart', method: 'get', headers: {} }
+    }
+
+    await expect(fn(error)).rejects.toBe(error)
+    expect(inst.post).not.toHaveBeenCalledWith('/user/user/refresh', expect.anything(), expect.anything())
+    expect(mockUserLogout).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalledWith('登录已过期，请重新登录')
+  })
+
+  it('游客业务体 code=401 不登出、不跳登录', async () => {
+    mockUserAuth.token = ''
+    mockUserAuth.refreshToken = ''
+    localStorage.removeItem('stellar_user_token')
+    const { resFns } = getInstance('user')
+    const fn = resFns[0].onFulfilled
+
+    await expect(fn({ data: { code: 401, msg: '请先登录' } })).rejects.toThrow('请先登录')
+    expect(mockUserLogout).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
   })
 
   it('HTTP 403 提示无权限', () => {

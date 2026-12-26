@@ -61,6 +61,12 @@ interface TokenPair {
 /** 并发请求时的 refresh 去重:同一 type 只允许一个 refresh 进行中 */
 const refreshPromises: Record<RefreshType, Promise<TokenPair> | null> = { user: null, admin: null }
 
+/** 当前是否持有用户登录凭据（游客调需登录接口拿到 401 时，不应触发“登录已过期”登出跳转） */
+function hasUserCredential(): boolean {
+  const userStore = useUserStore()
+  return !!(userStore.token || userStore.refreshToken || safeGetItem(USER_TOKEN_KEY))
+}
+
 /** 统一登出处理:清 store + 跳转登录页 */
 function handleLogout(type: RefreshType) {
   if (type === 'admin') {
@@ -264,6 +270,9 @@ function createInstance(baseURL: string, type: 'user' | 'admin' | 'rag'): AxiosI
         }
         if (data.code === 401) {
           if (type === 'user') {
+            if (!hasUserCredential()) {
+              return Promise.reject(new Error(data.msg || 'Unauthorized'))
+            }
             const userStore = useUserStore()
             userStore.logout()
             router.push('/login')
@@ -294,6 +303,10 @@ function createInstance(baseURL: string, type: 'user' | 'admin' | 'rag'): AxiosI
     if (error.response) {
       const status = error.response.status
       if (status === 401) {
+        // 游客本就没登录：需登录接口返回 401 不代表“会话过期”，不刷新、不登出、不劫持当前公开页面
+        if (type === 'user' && !hasUserCredential()) {
+          return Promise.reject(error)
+        }
         // refresh 请求本身的 401 不再重试,直接登出
         if (error.config?.__isRefresh) {
           handleLogout(type as RefreshType)
@@ -325,6 +338,9 @@ function createInstance(baseURL: string, type: 'user' | 'admin' | 'rag'): AxiosI
           const url = String(error.config?.url || '')
           const isAdminEndpoint = url.startsWith('/ragapi/api/admin') || url.startsWith('/ragapi/api/kb')
           const refreshType: RefreshType = isAdminEndpoint ? 'admin' : 'user'
+          if (refreshType === 'user' && !hasUserCredential()) {
+            return Promise.reject(error)
+          }
           // 已重试过一次仍 401(如 RAG 端密钥/算法不匹配、账号被禁用),
           // 不再刷新重试,避免无限 401→refresh→retry 循环导致页面一直转圈
           if (error.config?.__ragRetried) {
