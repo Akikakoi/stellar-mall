@@ -1,205 +1,225 @@
 <template>
   <div class="home-page">
-    <!-- Hero 区域 -->
-    <section ref="heroRef" class="hero" :class="{ 'hero-idle': heroIdle }">
-      <!-- 环绕轨道：圆形旋转环，矩形卡片底边始终朝向圆心；图片在框内保持直立。
-           槽位始终占位（未取到商品/图片未解码时显示骨架卡），环与标题同一拍出现，
-           数据到达后只替换卡片内容，环的角度不重排、不重播入场。 -->
-      <div class="hero-orbit" :class="{ paused: orbitPaused }">
-        <div class="orbit-ring">
-          <div
-            v-for="(p, i) in orbitSlots"
-            :key="i"
-            class="orbit-slot"
-            :style="{
-              '--slot': `${(i * 360) / orbitSlots.length}deg`
-            }"
+    <!-- Hero 区域：标题居于闭环星环正中心（轨道保持现有闭环星环结构） -->
+    <section ref="heroRef" class="hero" :class="{ 'hero-idle': heroIdle, 'is-spotlight': activePlanetIdx !== null }">
+      <!-- 闭环星环舞台：商品沿 3 条扭转闭合轨道贴线飞行 -->
+      <div ref="galaxyStageRef" class="galaxy-stage">
+        <svg class="silk-svg silk-back-svg" :viewBox="`0 0 ${stageSize.w} ${stageSize.h}`" aria-hidden="true">
+          <g>
+            <path
+              v-for="loop in orbitLoops"
+              :key="loop.key"
+              :ref="(el) => setMotionPathEl(el, loop.trackIndex)"
+              :d="loop.d"
+              fill="none"
+              class="orbit-loop-path"
+            />
+          </g>
+        </svg>
+
+        <!-- 商品展品：上半圈绕到中心标题后，下半圈从标题前方掠过 -->
+        <div
+          v-for="(item, i) in planetItems"
+          :key="item.slotKey"
+          :ref="(el) => setPlanetNode(el, i)"
+          class="planet-node"
+          :class="{ 'is-hovered': activePlanetIdx === i }"
+        >
+          <a
+            v-if="item.p"
+            class="planet-card"
+            :class="{ 'is-loading': !orbitImageLoaded.has(item.p.id) }"
+            :href="`/spu/${item.p.id}`"
+            target="_blank"
+            rel="noopener"
+            :title="item.p.name"
+            :aria-label="item.p.minPrice != null ? `查看商品：${item.p.name}，¥${formatPrice(item.p.minPrice)}（新标签页打开）` : `查看商品：${item.p.name}（新标签页打开）`"
+            @mouseenter="onPlanetEnter(i, item.p)"
+            @mouseleave="onPlanetLeave(i)"
+            @focus="onPlanetEnter(i, item.p)"
+            @blur="onPlanetLeave(i)"
           >
-            <a
-              v-if="p"
-              class="orbit-card"
-              :class="{ 'is-loading': !orbitImageLoaded.has(p.id) }"
-              :href="`/spu/${p.id}`"
-              target="_blank"
-              rel="noopener"
-              :aria-label="`查看商品：${p.name}`"
-              @mouseenter="orbitPaused = true"
-              @mouseleave="orbitPaused = false"
-              @focus="orbitPaused = true"
-              @blur="orbitPaused = false"
-            >
-              <span class="orbit-photo">
-                <img
-                  :src="ossThumb(p.mainImage) || __PH"
-                  :alt="p.name"
-                  decoding="async"
-                  v-placeholder
-                  @load="markOrbitImageLoaded(p.id)"
-                />
-              </span>
-            </a>
-            <span v-else class="orbit-card orbit-card--skeleton" aria-hidden="true"></span>
-          </div>
+            <img
+              :src="ossThumb(item.p.mainImage, 320) || __PH"
+              :alt="item.p.name"
+              decoding="async"
+              v-placeholder
+              @load="markOrbitImageLoaded(item.p.id)"
+            />
+          </a>
+          <span class="planet-tag" aria-hidden="true">
+            <template v-if="item.p">
+              <span class="tag-name">{{ item.p.name }}</span>
+              <span v-if="item.p.minPrice != null" class="tag-price">¥{{ formatPrice(item.p.minPrice) }}</span>
+              <span v-else class="tag-go">查看详情</span>
+            </template>
+          </span>
         </div>
-      </div>
-      <div class="container hero-inner">
-        <p class="hero-eyebrow">今夜 · 星光上新</p>
-        <h1 class="hero-title">星耀商城</h1>
-        <p class="hero-subtitle">
-          <span class="typewriter-text">{{ subtitleText }}</span>
-          <span class="typewriter-cursor" :class="{ blink: showCursor }"></span>
-        </p>
-        <p class="hero-desc">
-          全球好物像星星一样缀满货架，指尖轻点，你喜欢的光就会送到门口。
-          安心正品、光速配送——购物，也可以是一场浪漫的摘星。
-        </p>
-        <div class="hero-actions">
-          <el-button type="primary" size="large" class="hero-cta" @click="scrollToContent">即刻，开始摘星</el-button>
-        </div>
+
       </div>
 
-      <!-- 右侧竖向分类滚动条：两段相同内容循环上移，点击进入对应分类商品页 -->
-      <nav v-if="tickerCategories.length > 0" class="hero-ticker" aria-label="商品分类快捷入口">
-        <div class="ticker-track">
-          <div class="ticker-group">
-            <button
-              v-for="cat in tickerCategories"
-              :key="cat.id"
-              type="button"
-              class="ticker-tag"
-              @click="openShopSearch({ categoryId: cat.id })"
-            >{{ cat.name }}</button>
-          </div>
-          <div class="ticker-group" aria-hidden="true">
-            <button
-              v-for="cat in tickerCategories"
-              :key="`${cat.id}-dup`"
-              type="button"
-              class="ticker-tag"
-              tabindex="-1"
-              @click="openShopSearch({ categoryId: cat.id })"
-            >{{ cat.name }}</button>
-          </div>
+      <!-- 中心标题：替代原月球位置，放在闭环星环正中心 -->
+      <div class="hero-sun">
+        <svg class="sun-star" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 2.5c.9 7.9 5.6 12.6 13.5 13.5-7.9.9-12.6 5.6-13.5 13.5-.9-7.9-5.6-12.6-13.5-13.5 7.9-.9 12.6-5.6 13.5-13.5Z" fill="currentColor" />
+        </svg>
+        <p class="sun-eyebrow">STELLAR MALL</p>
+        <h1 class="sun-title">星耀商城</h1>
+        <p class="sun-subtitle">把星河，装入购物车</p>
+        <div class="sun-actions">
+          <el-button type="primary" size="large" class="hero-cta" @click="goShop">进店逛逛</el-button>
+          <button type="button" class="hero-secondary" @click="scrollToContent">浏览分类精选</button>
         </div>
-      </nav>
+      </div>
     </section>
 
     <!-- 动态模块区域 -->
     <div ref="contentRef" class="home-content">
       <template v-if="!filterMode">
-        <template v-for="mod in modules" :key="mod.id">
-          <!-- 分类展示：滚动到视口附近再加载对应分类商品 -->
-          <template v-if="mod.type === 'CATEGORY_SHOWCASE'">
-            <section
-              v-if="mod._loading || !mod._loaded || mod._products.length > 0"
-              :data-product-lazy="`module-${mod.id}`"
-              class="container main-content cat-section"
-              :class="{ 'product-pending': !mod._loaded }"
-            >
-              <div class="cat-header">
-                <div class="cat-title">{{ mod.title || getCatName(mod) }}</div>
-                <div class="cat-side">
-                  <SlidingTabs
-                    v-if="getSubCats(mod).length > 0"
-                    :items="moduleSubTabs(mod)"
-                    :model-value="mod._activeSub"
-                    label="模块子分类"
-                    @update:model-value="(v) => switchModuleSub(mod, v)"
-                  />
-                  <a v-else class="view-more" @click="viewMoreModule(mod)">查看更多 <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></a>
-                </div>
-              </div>
-              <div class="cat-grid" v-loading="mod._loading">
-                <div v-if="mod._products[0]" class="cat-banner" :style="{ gridRow: mod._products.length > 5 ? '1 / 3' : '1 / 2' }" @click="goDetail(mod._products[0].id)">
-                  <img :src="ossThumb(mod._products[0].mainImage, 480) || __PH" :alt="mod._products[0].name" loading="lazy" v-placeholder />
-                  <div class="banner-text">
-                    <h3>{{ mod._products[0].name }}</h3>
-                    <p>¥{{ Number(mod._products[0].minPrice || 0).toFixed(2) }} 起</p>
-                  </div>
-                </div>
-                <div v-for="p in mod._products.slice(1, 8)" :key="p.id" class="p-card" @click="goDetail(p.id)">
-                  <img :src="ossThumb(p.mainImage, 480) || __PH" :alt="p.name" loading="lazy" v-placeholder />
-                  <div class="p-name">{{ p.name }}</div>
-                  <div class="p-desc">已售 {{ p.saleCount || 0 }} · 评论 {{ p.commentCount || 0 }}</div>
-                  <div class="p-price"><span class="cur">¥{{ Number(p.minPrice || 0).toFixed(2) }}</span></div>
-                </div>
-                <div class="more-card" @click="viewMoreModule(mod)" v-if="mod._total > 8">
-                  <div class="more-inner">
-                    <div class="more-txt">浏览更多</div>
-                    <div class="more-sub">{{ mod._activeSubLabel || mod.title }}</div>
-                    <svg class="more-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </div>
-                </div>
-              </div>
-            </section>
-          </template>
+        <!-- 品类橱窗：把后台多个 CATEGORY_SHOWCASE 模块收拢为一个渐进披露面板，
+             只渲染当前选中的品类（避免 7 面同构 10 格长墙），切换品类自动走懒加载 -->
+        <section v-if="activeShowcase" class="container home-section showcase-catalog" aria-label="分类精选">
+          <div class="cat-header">
+            <h2 class="cat-title">{{ activeShowcase.title || getCatName(activeShowcase) }}</h2>
+            <div class="cat-side">
+              <SlidingTabs
+                v-if="getSubCats(activeShowcase).length > 0"
+                :items="moduleSubTabs(activeShowcase)"
+                :model-value="activeShowcase._activeSub"
+                label="模块子分类"
+                @update:model-value="(v) => switchModuleSub(activeShowcase, v)"
+              />
+              <button type="button" class="view-more" @click="viewMoreModule(activeShowcase)">
+                查看全部
+                <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+          </div>
 
-          <!-- 热门推荐 / 新品上市 / 精选商品：同样按滚动位置懒加载 -->
-          <template v-else-if="mod.type === 'HOT_PRODUCTS' || mod.type === 'NEW_PRODUCTS' || mod.type === 'PRODUCT_GRID'">
-            <section
-              v-if="mod._loading || !mod._loaded || mod._products.length > 0"
-              :data-product-lazy="`module-${mod.id}`"
-              class="container main-content product-section"
-              :class="{ 'product-pending': !mod._loaded }"
-            >
-              <div class="cat-header">
-                <div class="cat-title">{{ mod.title }}</div>
-                <a class="view-more" @click="openShopSearch()">查看更多 <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></a>
-              </div>
-              <div class="spu-grid" v-loading="mod._loading">
-                <div v-for="spu in mod._products" :key="spu.id" class="spu-card" @click="goDetail(spu.id)">
-                  <div class="spu-image">
-                    <img :src="ossThumb(spu.mainImage, 640) || __PH" :alt="spu.name" loading="lazy" v-placeholder />
-                    <button class="fav-btn" :class="{ active: favSet.has(spu.id) }" @click.stop="toggleFav(spu)">{{ favSet.has(spu.id) ? '♥' : '♡' }}</button>
-                  </div>
-                  <div class="spu-info">
-                    <h3 class="spu-name">{{ spu.name }}</h3>
-                    <div class="spu-bottom">
-                      <div class="spu-price">¥{{ Number(spu.minPrice || 0).toFixed(2) }}</div>
-                      <el-button size="small" type="primary" class="add-cart-btn" @click.stop="handleAddToCart(spu)">加入购物车</el-button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-          </template>
+          <div
+            ref="catalogTabsRef"
+            class="catalog-tabs"
+            role="tablist"
+            aria-label="选择商品品类"
+            @keydown="onCatalogTabsKeydown"
+          >
+            <button
+              v-for="m in showcaseModules"
+              :key="m.id"
+              :id="`catalog-tab-${m.id}`"
+              type="button"
+              role="tab"
+              class="catalog-tab"
+              :class="{ active: m.id === activeShowcase.id }"
+              :aria-selected="m.id === activeShowcase.id"
+              :tabindex="m.id === activeShowcase.id ? 0 : -1"
+              @click="selectShowcase(m.id)"
+            >{{ m.title || getCatName(m) }}</button>
+          </div>
 
-          <!-- 领券入口 -->
-          <section v-else-if="mod.type === 'COUPON_ENTRY'" class="container main-content">
-            <div class="coupon-entry-card" @click="router.push('/coupons')">
-              <div class="coupon-entry-inner">
-                <div class="coupon-entry-icon">🎫</div>
-                <div class="coupon-entry-text">
-                  <div class="coupon-entry-title">{{ mod.title || '领券中心' }}</div>
-                  <div class="coupon-entry-desc">超值优惠券等你来领</div>
-                </div>
-                <div class="coupon-entry-arrow">›</div>
+          <div
+            :key="activeShowcase.id"
+            :data-product-lazy="`module-${activeShowcase.id}`"
+            :aria-labelledby="`catalog-tab-${activeShowcase.id}`"
+            class="showcase-grid"
+            role="tabpanel"
+            v-loading="activeShowcase._loading && !activeShowcase._products.length"
+          >
+            <a
+              v-for="p in activeShowcase._products.slice(0, 4)"
+              :key="p.id"
+              class="p-card"
+              :href="`/spu/${p.id}`"
+              target="_blank"
+              rel="noopener"
+            >
+              <div class="card-img">
+                <img :src="ossThumb(p.mainImage, 480) || __PH" :alt="p.name" loading="lazy" v-placeholder />
               </div>
+              <div class="card-body">
+                <div class="p-name" :title="p.name">{{ p.name }}</div>
+                <div class="p-bottom">
+                  <span class="p-price">¥{{ formatPrice(p.minPrice) }}</span>
+                  <span class="p-sales">已售 {{ p.saleCount || 0 }}</span>
+                </div>
+              </div>
+            </a>
+            <!-- 加载占位骨架：仅在首次加载未完成且还没有商品时出现 -->
+            <template v-if="!activeShowcase._products.length">
+              <div v-for="i in 4" :key="`sk-${i}`" class="p-card sk-card" aria-hidden="true"></div>
+            </template>
+          </div>
+        </section>
+
+        <!-- 非品类型动态模块（热门/新品/精选网格、领券、单图广告） -->
+        <template v-for="mod in nonShowcaseModules" :key="mod.id">
+          <section
+            v-if="mod.type === 'HOT_PRODUCTS' || mod.type === 'NEW_PRODUCTS' || mod.type === 'PRODUCT_GRID'"
+            v-show="mod._loading || !mod._loaded || mod._products.length > 0"
+            :data-product-lazy="`module-${mod.id}`"
+            class="container home-section"
+            :class="{ 'product-pending': !mod._loaded }"
+          >
+            <div class="cat-header">
+              <h2 class="cat-title">{{ mod.title }}</h2>
+              <button type="button" class="view-more" @click="openShopSearch()">
+                查看全部
+                <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+            <div class="spu-grid" v-loading="mod._loading">
+              <article v-for="spu in mod._products" :key="spu.id" class="spu-card">
+                <div class="spu-image">
+                  <img :src="ossThumb(spu.mainImage, 640) || __PH" :alt="spu.name" loading="lazy" v-placeholder />
+                  <button type="button" class="fav-btn" :class="{ active: favSet.has(spu.id) }" :aria-label="favSet.has(spu.id) ? `取消收藏 ${spu.name}` : `收藏 ${spu.name}`" @click.stop="toggleFav(spu)">{{ favSet.has(spu.id) ? '♥' : '♡' }}</button>
+                </div>
+                <div class="spu-info">
+                  <h3 class="spu-name"><a class="stretched-link" :href="`/spu/${spu.id}`" target="_blank" rel="noopener">{{ spu.name }}</a></h3>
+                  <div class="spu-bottom">
+                    <div class="spu-price">¥{{ formatPrice(spu.minPrice) }}</div>
+                    <el-button size="small" type="primary" class="add-cart-btn" @click.stop="handleAddToCart(spu)">加入购物车</el-button>
+                  </div>
+                </div>
+              </article>
             </div>
           </section>
 
+          <!-- 领券入口：磨砂玻璃 + 内联矢量图标，替代 emoji 与写死浅米黄底 -->
+          <section v-else-if="mod.type === 'COUPON_ENTRY'" class="container home-section">
+            <button type="button" class="coupon-entry-card" @click="router.push('/coupons')">
+              <span class="coupon-entry-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5V14a2 2 0 0 0 0-4V7.5Z"/><path d="M13 6v2m0 3v2m0 3v2" stroke-dasharray="1.5 2"/></svg>
+              </span>
+              <span class="coupon-entry-text">
+                <span class="coupon-entry-title">{{ mod.title || '领券中心' }}</span>
+                <span class="coupon-entry-desc">先领券，再下单更划算</span>
+              </span>
+              <span class="coupon-entry-arrow" aria-hidden="true">&rarr;</span>
+            </button>
+          </section>
+
           <!-- 单图广告 -->
-          <section v-else-if="mod.type === 'SINGLE_IMAGE' && getCfg(mod).imageUrl" class="container main-content">
-            <a :href="getCfg(mod).linkUrl || 'javascript:;'" :target="getCfg(mod).linkUrl ? '_blank' : '_self'">
-              <img :src="getCfg(mod).imageUrl" :alt="mod.title" style="width:100%;border-radius:12px;display:block;" loading="lazy" />
+          <section v-else-if="mod.type === 'SINGLE_IMAGE' && getCfg(mod).imageUrl" class="container home-section">
+            <a :href="getCfg(mod).linkUrl || undefined" :target="getCfg(mod).linkUrl ? '_blank' : undefined" rel="noopener" class="ad-banner-link" :class="{ clickable: !!getCfg(mod).linkUrl }">
+              <img :src="getCfg(mod).imageUrl" :alt="mod.title || '活动海报'" class="ad-banner-img" loading="lazy" />
             </a>
           </section>
         </template>
 
-        <!-- 无模块或加载失败回退 -->
+        <!-- 无模块或加载失败回退：同样使用紧凑橱窗网格，避免重复 10 格长墙 -->
         <template v-if="!modulesLoaded || modules.length === 0">
-          <main class="container main-content">
+          <main class="container fallback-main">
             <section
               v-for="sec in sections"
               :key="sec.id"
               v-show="sec.loading || !sec.loaded || sec.products.length > 0"
               :data-product-lazy="`section-${sec.id}`"
               :data-section-id="sec.id"
-              class="cat-section"
+              class="home-section cat-section"
               :class="{ 'product-pending': !sec.loaded }"
             >
               <div class="cat-header">
-                <div class="cat-title">{{ sec.name }}</div>
+                <h2 class="cat-title">{{ sec.name }}</h2>
                 <div class="cat-side">
                   <SlidingTabs
                     v-if="sec.subs.length > 0"
@@ -210,25 +230,35 @@
                     @update:model-value="(v) => switchSub(sec, v)"
                     @hover="(v) => switchSub(sec, v)"
                   />
-                  <a v-else class="view-more" @click="viewMore(sec)">查看更多 <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></a>
+                  <button type="button" class="view-more" @click="viewMore(sec)">
+                    查看全部
+                    <svg class="arrow-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+                  </button>
                 </div>
               </div>
-              <div class="cat-grid" v-loading="sec.loading">
-                <div v-if="sec.products[0]" class="cat-banner" :style="{ gridRow: sec.products.length > 5 ? '1 / 3' : '1 / 2' }" @click="goDetail(sec.products[0].id)">
-                  <img :src="ossThumb(sec.products[0].mainImage, 480) || __PH" :alt="sec.products[0].name" loading="lazy" v-placeholder />
-                  <div class="banner-text"><h3>{{ sec.products[0].name }}</h3><p>¥{{ Number(sec.products[0].minPrice || 0).toFixed(2) }} 起</p></div>
-                </div>
-                <div v-for="p in sec.products.slice(1, 8)" :key="p.id" class="p-card" @click="goDetail(p.id)">
-                  <img :src="ossThumb(p.mainImage, 480) || __PH" :alt="p.name" loading="lazy" v-placeholder />
-                  <div class="p-name">{{ p.name }}</div><div class="p-desc">已售 {{ p.saleCount || 0 }} · 评论 {{ p.commentCount || 0 }}</div>
-                  <div class="p-price"><span class="cur">¥{{ Number(p.minPrice || 0).toFixed(2) }}</span></div>
-                </div>
-                <div class="more-card" @click="viewMore(sec)" v-if="sec.total > 8">
-                  <div class="more-inner"><div class="more-txt">浏览更多</div><div class="more-sub">{{ activeSubName(sec) }}</div><svg class="more-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
-                </div>
+              <div class="showcase-grid" v-loading="sec.loading">
+                <a
+                  v-for="p in sec.products.slice(0, 4)"
+                  :key="p.id"
+                  class="p-card"
+                  :href="`/spu/${p.id}`"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <div class="card-img">
+                    <img :src="ossThumb(p.mainImage, 480) || __PH" :alt="p.name" loading="lazy" v-placeholder />
+                  </div>
+                  <div class="card-body">
+                    <div class="p-name" :title="p.name">{{ p.name }}</div>
+                    <div class="p-bottom">
+                      <span class="p-price">¥{{ formatPrice(p.minPrice) }}</span>
+                      <span class="p-sales">已售 {{ p.saleCount || 0 }}</span>
+                    </div>
+                  </div>
+                </a>
               </div>
             </section>
-            <el-empty v-if="sections.every((s: any) => s.loaded && s.products.length === 0)" class="glass-empty" description="暂无商品" />
+            <el-empty v-if="modulesLoaded && sections.every((s: any) => s.loaded && s.products.length === 0)" class="glass-empty" description="暂无商品" />
           </main>
         </template>
 
@@ -241,28 +271,28 @@
       </template>
 
       <!-- 筛选模式：平铺网格 -->
-      <div v-if="filterMode" class="spu-grid container main-content" v-loading="loading" v-infinite-scroll="loadMore" :infinite-scroll-disabled="!hasMore || loading || loadingMore" :infinite-scroll-distance="120" :infinite-scroll-immediate="false">
-        <div v-for="spu in spus" :key="spu.id" class="spu-card" @click="goDetail(spu.id)">
+      <div v-if="filterMode" class="spu-grid container" v-loading="loading" v-infinite-scroll="loadMore" :infinite-scroll-disabled="!hasMore || loading || loadingMore" :infinite-scroll-distance="120" :infinite-scroll-immediate="false">
+        <article v-for="spu in spus" :key="spu.id" class="spu-card">
           <div class="spu-image">
             <img :src="ossThumb(spu.mainImage, 640) || __PH" :alt="spu.name" loading="lazy" v-placeholder />
-            <button class="fav-btn" :class="{ active: favSet.has(spu.id) }" @click.stop="toggleFav(spu)">{{ favSet.has(spu.id) ? '♥' : '♡' }}</button>
+            <button type="button" class="fav-btn" :class="{ active: favSet.has(spu.id) }" @click.stop="toggleFav(spu)">{{ favSet.has(spu.id) ? '♥' : '♡' }}</button>
           </div>
           <div class="spu-info">
-            <h3 class="spu-name">{{ spu.name }}</h3>
+            <h3 class="spu-name"><a class="stretched-link" :href="`/spu/${spu.id}`" target="_blank" rel="noopener">{{ spu.name }}</a></h3>
             <div class="spu-meta">已售 {{ spu.saleCount || 0 }} · 评论 {{ spu.commentCount || 0 }}</div>
             <div class="spu-bottom">
-              <div class="spu-price">¥{{ Number(spu.minPrice || 0).toFixed(2) }}</div>
+              <div class="spu-price">¥{{ formatPrice(spu.minPrice) }}</div>
               <el-button size="small" type="primary" class="add-cart-btn" @click.stop="handleAddToCart(spu)">加入购物车</el-button>
             </div>
           </div>
-        </div>
+        </article>
         <el-empty v-if="!loading && spus.length === 0" class="glass-empty" description="暂无商品" />
         <div v-if="loadingMore" class="load-more-tip"><el-icon class="is-loading"><Loading /></el-icon><span>加载更多商品中...</span></div>
         <div v-else-if="!hasMore && spus.length > 0" class="load-more-tip no-more">已经到底啦</div>
       </div>
     </div>
 
-    <!-- SKU 选择弹窗：选型号界面统一复用详情页 SkuSpecSelector（规格分组按钮 + 数量控件） -->
+    <!-- SKU 选择弹窗 -->
     <el-dialog class="glass-dialog" modal-class="glass-overlay" v-model="skuDialogVisible" :title="`选择规格 - ${currentSpu?.name || ''}`" width="520px" destroy-on-close>
       <SkuSpecSelector
         v-if="currentSkus.length"
@@ -280,7 +310,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { Loading } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useCartStore } from '@/stores/cart'
@@ -296,7 +326,8 @@ const __PH = window.__PH
 const userStore = useUserStore()
 const cartStore = useCartStore()
 
-const contentRef = ref<any>(null)
+const contentRef = ref<HTMLElement | null>(null)
+const catalogTabsRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const loadingMore = ref(false)
 const filterMode = ref(false)
@@ -318,9 +349,7 @@ const {
   openShopSearch,
   viewMoreModule,
   sections,
-  tickerCategories,
   switchSub,
-  activeSubName,
   viewMore,
   loadCategory,
   refreshLazyProductSections,
@@ -328,17 +357,13 @@ const {
 } = useHomeCatalog()
 
 const {
-  subtitleText,
-  showCursor,
   orbitIds,
-  orbitPaused,
   orbitImageLoaded,
   orbitSlots,
   markOrbitImageLoaded,
   heroRef,
   heroIdle,
   setupHeroIdleWatchers,
-  startTypewriter,
   loadOrbitProducts,
   cleanupHero,
 } = useHomeHero(() => [
@@ -347,7 +372,6 @@ const {
 ])
 
 const {
-  goDetail,
   toggleFav,
   skuDialogVisible,
   currentSpu,
@@ -360,28 +384,414 @@ const {
   confirmAddToCart,
 } = useHomeCart(favSet)
 
-function scrollToContent() { contentRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+// ========== 品类橱窗：一次聚焦一个品类，切换走原有懒加载 ==========
+const activeShowcaseId = ref<number | null>(null)
+const showcaseModules = computed(() => modules.value.filter((m: any) => m.type === 'CATEGORY_SHOWCASE'))
+const activeShowcase = computed(() =>
+  showcaseModules.value.find((m: any) => m.id === activeShowcaseId.value) || showcaseModules.value[0] || null
+)
+const nonShowcaseModules = computed(() =>
+  modules.value.filter((m: any) => m.type !== 'CATEGORY_SHOWCASE')
+)
 
-// ========== 筛选模式 + Banner ==========
+function selectShowcase(id: number) {
+  if (activeShowcaseId.value === id) return
+  activeShowcaseId.value = id
+}
+
+watch(activeShowcaseId, () => {
+  // DOM key 替换后让懒加载观察器重新认领当前可见的 section；已加载过的品类直接命中内存数据
+  refreshLazyProductSections()
+})
+
+function onCatalogTabsKeydown(e: KeyboardEvent) {
+  const list = showcaseModules.value
+  if (!list.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  e.preventDefault()
+  const cur = list.findIndex((m: any) => m.id === activeShowcase.value?.id)
+  let next = cur
+  if (e.key === 'ArrowRight') next = (cur + 1) % list.length
+  else if (e.key === 'ArrowLeft') next = (cur - 1 + list.length) % list.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = list.length - 1
+  selectShowcase(list[next].id)
+  requestAnimationFrame(() => {
+    catalogTabsRef.value?.querySelectorAll<HTMLButtonElement>('.catalog-tab')[next]?.focus()
+  })
+}
+
+// ========== 月球迷航橱窗：样条流丝 + 闭合扭转轨道贴线飞行 ==========
+type Pt = { x: number; y: number }
+
+interface LoopSpec {
+  key: string
+  trackIndex: number
+  d: string
+  rx: number
+  ry: number
+  periodSec: number
+}
+
+const planetItems = computed(() => {
+  return orbitSlots.value.slice(0, 7).map((p: any, i: number) => ({
+    key: `planet-slot-${i}`,
+    slotKey: `planet-slot-${i}`,
+    p,
+  }))
+})
+
+const galaxyStageRef = ref<HTMLElement | null>(null)
+const stageSize = reactive({ w: 1440, h: 800 })
+const isMobileStage = ref(false)
+const moonLayout = reactive({ x: 720, y: 380 })
+const orbitLoops = ref<LoopSpec[]>([])
+
+// Catmull-Rom 样条转三次贝塞尔路径：平滑无折角，形成自然扭转的流丝
+function catmullRom(points: Pt[], closed = false): string {
+  const n = points.length
+  if (n < 2) return ''
+  const at = (i: number): Pt => {
+    if (closed) return points[((i % n) + n) % n]!
+    return points[Math.max(0, Math.min(n - 1, i))]!
+  }
+  let d = `M ${at(0).x.toFixed(1)} ${at(0).y.toFixed(1)}`
+  const segments = closed ? n : n - 1
+  for (let i = 0; i < segments; i++) {
+    const p0 = at(i - 1)
+    const p1 = at(i)
+    const p2 = at(i + 1)
+    const p3 = at(i + 2)
+    const c1x = p1.x + (p2.x - p0.x) / 6
+    const c1y = p1.y + (p2.y - p0.y) / 6
+    const c2x = p2.x - (p3.x - p1.x) / 6
+    const c2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
+  }
+  if (closed) d += ' Z'
+  return d
+}
+
+function buildScene() {
+  const stage = galaxyStageRef.value
+  if (!stage) return
+  const w = stage.clientWidth || window.innerWidth
+  const h = stage.clientHeight || 760
+  stageSize.w = w
+  stageSize.h = h
+  const mobile = w < 960
+  isMobileStage.value = mobile
+
+  // 轨道与中心标题都以页面正中为圆心；手机端标题在上方、轨道在下方舞台居中
+  const mx = w * 0.5
+  const my = h * 0.5
+  moonLayout.x = mx
+  moonLayout.y = my
+
+  // 3 条闭合扭转椭圆轨道：内/中/外倾角各异（-17° / 15° / -6°），周期内快外慢。
+  // 每条轨道配两条紧邻细闭环（companionA/B），frontArcs 为各环的前半环弧线，全部严格沿闭合椭圆生成。
+  // 中心要放下标题+按钮组，内轨半径整体放大到能稳稳包住中心文字块，外轨不越出首屏
+  const loopRadii = mobile
+    ? [
+        { rx: 86, ry: 60, tilt: -12, periodSec: 20 },
+        { rx: 128, ry: 88, tilt: 9, periodSec: 34 },
+        { rx: 168, ry: 114, tilt: -5, periodSec: 56 },
+      ]
+    : [
+        // 轨道间距拉开（纵向间距 ~80px、横向间距 ~120–135px），减少拥挤感
+        { rx: 350, ry: 228, tilt: -6, periodSec: 22 },
+        { rx: 476, ry: 306, tilt: 8, periodSec: 36 },
+        { rx: 602, ry: 362, tilt: -3, periodSec: 58 },
+      ]
+  const baseOuterRx = loopRadii[2]!.rx
+  const baseOuterRy = loopRadii[2]!.ry
+  // 外轨纵向最大投影约含倾角贡献，预留卡片半高安全边距，保证不裁切
+  const s = mobile
+    ? Math.min(1, (w / 2 - 38) / baseOuterRx, (h / 2 - 46) / baseOuterRy)
+    : Math.max(0.55, Math.min(1.04, (w / 2 - 86) / baseOuterRx, (my - 68) / baseOuterRy, (h - my - 68) / baseOuterRy))
+
+  const pointAt = (rx: number, ry: number, rad: number, a: number): Pt => {
+    const lx = rx * Math.cos(a)
+    const ly = ry * Math.sin(a)
+    return { x: mx + lx * Math.cos(rad) - ly * Math.sin(rad), y: my + lx * Math.sin(rad) + ly * Math.cos(rad) }
+  }
+
+  const loops: LoopSpec[] = loopRadii.map((sp, idx) => {
+    const rad = (sp.tilt * Math.PI) / 180
+    // 每条轨道一根完整闭合路径（24 点 Catmull-Rom + Z），只画一次，运动也直接用它取点
+    const pts: Pt[] = []
+    for (let k = 0; k < 24; k++) pts.push(pointAt(sp.rx * s, sp.ry * s, rad, (k / 24) * Math.PI * 2))
+    return {
+      key: `loop-${idx}`,
+      trackIndex: idx,
+      d: catmullRom(pts, true),
+      rx: sp.rx * s,
+      ry: sp.ry * s,
+      periodSec: sp.periodSec,
+    }
+  })
+  orbitLoops.value = loops
+  nextTick(() => cachePathLengths())
+
+  nextTick(() => {
+    cachePathLengths()
+    if (reducedMotion) renderStaticPositions()
+  })
+}
+
+// 直接引用页面上这 3 根唯一闭合轨道 <path>，运动与视觉共用同一条路径，绝无重画
+const loopPathEls: Array<SVGPathElement | null> = [null, null, null]
+const loopPathLengths = [1, 1, 1]
+function setMotionPathEl(el: Element | any, i: number) {
+  loopPathEls[i] = el instanceof SVGPathElement ? el : null
+  if (el instanceof SVGPathElement) loopPathLengths[i] = el.getTotalLength() || 1
+}
+function cachePathLengths() {
+  loopPathEls.forEach((p, i) => {
+    if (p) loopPathLengths[i] = p.getTotalLength() || 1
+  })
+}
+
+// 运动状态：rAF 主时钟积分弧长进度 u（0..1），速度指数平滑趋近
+const SLOT_TRACK = [0, 1, 1, 2, 2, 2, 2]
+const INITIAL_U = [0.16, 0.06, 0.56, 0.03, 0.27, 0.53, 0.78]
+let uPhase: number[] = [...INITIAL_U]
+let speedFactor = 1
+let globalHoverMix = 0
+const hoverMix = [0, 0, 0, 0, 0, 0, 0]
+let rafId: number | null = null
+let lastFrameTime = 0
+let stageObserver: ResizeObserver | null = null
+const planetNodes: (HTMLElement | null)[] = Array(7).fill(null)
+let reducedMotion = false
+let motionQuery: MediaQueryList | null = null
+
+function poseAt(u: number, trackIdx: number): { x: number; y: number } {
+  const path = loopPathEls[trackIdx]
+  if (!path) return { x: moonLayout.x, y: moonLayout.y }
+  const len = loopPathLengths[trackIdx] || 1
+  const pt = path.getPointAtLength(((u % 1) + 1) % 1 * len)
+  return { x: pt.x, y: pt.y }
+}
+
+const smoothPos: Array<{ x: number; y: number; scale: number; opacity: number } | null> = Array(7).fill(null)
+
+function setPlanetNode(el: Element | any, i: number) {
+  planetNodes[i] = el instanceof HTMLElement ? el : null
+  // ref 挂载同帧同步写入坐标，防止新插入节点在 (0,0) 画出一帧再跳回轨道
+  if (planetNodes[i] && !reducedMotion) writeNodeImmediate(i)
+}
+
+const activePlanetIdx = ref<number | null>(null)
+function onPlanetEnter(i: number, _p: any) {
+  activePlanetIdx.value = i
+}
+function onPlanetLeave(i: number) {
+  if (activePlanetIdx.value === i) activePlanetIdx.value = null
+}
+
+function applyNodePose(i: number, x: number, y: number, scale: number, opacity: number, z: number) {
+  const el = planetNodes[i]
+  if (!el) return
+  el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+  el.style.opacity = opacity.toFixed(3)
+  el.style.zIndex = String(z)
+
+  // 展签沿相对中心标题的主方向径向朝外弹出，远离标题块
+  const dx = x - moonLayout.x
+  const dy = y - moonLayout.y
+  const tip = Math.abs(dx) / 165 > Math.abs(dy) / 105 ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'top' : 'bottom')
+  if (el.dataset.tipPos !== tip) el.dataset.tipPos = tip
+}
+
+interface RawPose { x: number; y: number; scale: number; opacity: number; z: number }
+
+// 先按当前 uPhase 算各轨道原始目标点与深度，再做柔和的间距偏移（连续函数）
+function computeRawTargets(): RawPose[] {
+  const out: RawPose[] = []
+  for (let i = 0; i < 7; i++) {
+    const ti = SLOT_TRACK[i] ?? 2
+    const loop = orbitLoops.value[ti] || { ry: 160 }
+    const p = poseAt(uPhase[i] ?? 0, ti)
+    const relY = Math.max(-1, Math.min(1, (p.y - moonLayout.y) / (loop.ry || 160)))
+    const depth = (relY + 1) / 2
+    const scale = 0.6 + 0.48 * depth
+    const opacity = 0.46 + 0.54 * depth
+    const z = relY < 0 ? 8 + Math.round(depth * 8) : 30 + Math.round(depth * 8)
+    out.push({ x: p.x, y: p.y, scale, opacity, z })
+  }
+
+  // 两轮柔和排斥偏移（相对于原始点的偏移量连续，无阈值跳变）
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < 7; i++) {
+      for (let j = i + 1; j < 7; j++) {
+        const a = out[i]!
+        const b = out[j]!
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const d = Math.hypot(dx, dy)
+        const minDist = 146
+        if (d < minDist) {
+          const ux = d > 0.5 ? dx / d : Math.cos(i * 2.1 + j)
+          const uy = d > 0.5 ? dy / d : Math.sin(i * 2.1 + j)
+          const push = (minDist - d) * 0.28
+          a.x -= ux * push
+          a.y -= uy * push
+          b.x += ux * push
+          b.y += uy * push
+        }
+      }
+    }
+  }
+  return out
+}
+
+function writeNodeImmediate(i: number) {
+  const targets = computeRawTargets()
+  const t = targets[i]
+  const el = planetNodes[i]
+  if (!t || !el) return
+  const isMob = isMobileStage.value
+  const hw = (isMob ? 28 : 48) * t.scale
+  const hh = (isMob ? 32 : 54) * t.scale
+  const x = Math.min(stageSize.w - hw - 4, Math.max(hw + 4, t.x))
+  const y = Math.min(stageSize.h - hh - 4, Math.max(hh + 4, t.y))
+  smoothPos[i] = { x, y, scale: t.scale, opacity: t.opacity }
+  applyNodePose(i, x, y, t.scale, t.opacity, t.z)
+}
+
+function renderStaticPositions() {
+  for (let i = 0; i < 7; i++) writeNodeImmediate(i)
+}
+
+function tick(now: number) {
+  rafId = null
+  const dt = Math.min(0.05, lastFrameTime ? (now - lastFrameTime) / 1000 : 0.016)
+  lastFrameTime = now
+
+  const targetSpeed = activePlanetIdx.value !== null ? 0 : 1
+  speedFactor += (targetSpeed - speedFactor) * (1 - Math.exp(-dt * 5.2))
+  if (targetSpeed === 0 && speedFactor < 0.002) speedFactor = 0
+  globalHoverMix += ((activePlanetIdx.value !== null ? 1 : 0) - globalHoverMix) * (1 - Math.exp(-dt * 8))
+
+  for (let i = 0; i < 7; i++) {
+    const ti = SLOT_TRACK[i] ?? 2
+    const loop = orbitLoops.value[ti]
+    if (!loop) continue
+    uPhase[i] = ((uPhase[i] ?? 0) + (dt * speedFactor) / loop.periodSec) % 1
+    hoverMix[i] = (hoverMix[i] ?? 0) + ((activePlanetIdx.value === i ? 1 : 0) - (hoverMix[i] ?? 0)) * (1 - Math.exp(-dt * 12))
+  }
+
+  const targets = computeRawTargets()
+  // 对位置与缩放做指数阻尼平滑（时间常数约 45ms）：吸收软排斥/避碰产生的任何细小折点，杜绝瞬跳
+  const alpha = 1 - Math.exp(-dt * 34)
+  const isMob = isMobileStage.value
+  for (let i = 0; i < 7; i++) {
+    const t = targets[i]!
+    const hw = (isMob ? 28 : 48) * t.scale
+    const hh = (isMob ? 32 : 54) * t.scale
+    const tx = Math.min(stageSize.w - hw - 4, Math.max(hw + 4, t.x))
+    const ty = Math.min(stageSize.h - hh - 4, Math.max(hh + 4, t.y))
+    const prev = smoothPos[i]
+    const cur = prev
+      ? {
+          x: prev.x + (tx - prev.x) * alpha,
+          y: prev.y + (ty - prev.y) * alpha,
+          scale: prev.scale + (t.scale - prev.scale) * alpha,
+          opacity: prev.opacity + (t.opacity - prev.opacity) * alpha,
+        }
+      : { x: tx, y: ty, scale: t.scale, opacity: t.opacity }
+    smoothPos[i] = cur
+    applyNodePose(i, cur.x, cur.y, cur.scale, cur.opacity, t.z)
+  }
+  if (!reducedMotion) rafId = requestAnimationFrame(tick)
+}
+
+function stopLoop() {
+  if (rafId !== null) cancelAnimationFrame(rafId)
+  rafId = null
+}
+function startLoop() {
+  stopLoop()
+  lastFrameTime = 0
+  if (reducedMotion) {
+    renderStaticPositions()
+    return
+  }
+  if (!heroIdle.value) rafId = requestAnimationFrame(tick)
+}
+
+watch(heroIdle, (idle) => {
+  if (idle) stopLoop()
+  else startLoop()
+})
+watch(planetItems, () => {
+  nextTick(() => {
+    // 新商品内容写入已复用的 DOM 节点后，立即对齐一次平滑位置缓存，不闪旧坐标
+    for (let i = 0; i < 7; i++) writeNodeImmediate(i)
+  })
+})
+
+function onMotionChange(e: MediaQueryListEvent) {
+  reducedMotion = e.matches
+  startLoop()
+}
+
+function onResize() {
+  buildScene()
+}
+
+function formatPrice(v: any): string {
+  return Number(v || 0).toFixed(2)
+}
+
+function scrollToContent() {
+  contentRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+function goShop() {
+  router.push('/shop/search')
+}
+
+// ========== 筛选模式保留占位 ==========
 const spus = ref<any[]>([])
 const total = ref(0)
 const hasMore = computed(() => spus.value.length < total.value)
 
-// ========== 生命周期 ==========
 onMounted(() => {
-  startTypewriter()
   setupHeroIdleWatchers()
-  // 首屏各请求互不阻塞：环绕轨道立即启动（骨架环同帧已渲染），分类 / 模块并行加载
+  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  reducedMotion = motionQuery.matches
+  motionQuery.addEventListener?.('change', onMotionChange)
+  buildScene()
+  void nextTick(() => {
+    buildScene()
+    cachePathLengths()
+    startLoop()
+  })
+  if (typeof ResizeObserver !== 'undefined' && galaxyStageRef.value) {
+    stageObserver = new ResizeObserver(() => onResize())
+    stageObserver.observe(galaxyStageRef.value)
+  }
+  window.addEventListener('resize', onResize)
   void loadOrbitProducts()
-  // 模块与分类都就绪后再注册滚动懒加载：回退分区依赖分类树，模块列表依赖接口返回
-  void Promise.all([loadCategory(), loadModules()]).finally(() => refreshLazyProductSections())
+  void Promise.all([loadCategory(), loadModules()]).finally(() => {
+    if (activeShowcaseId.value == null && showcaseModules.value.length > 0) {
+      activeShowcaseId.value = showcaseModules.value[0].id
+    }
+    refreshLazyProductSections()
+  })
   if (userStore.token && !userStore.nickname) {
     void userStore.fetchProfile().catch(() => {})
   }
-  void cartStore.load().catch(() => {})
+  // 游客态不拉服务端购物车（/user/cart 需登录，401 会触发全局登出跳转登录页）
+  if (userStore.token) void cartStore.load().catch(() => {})
 })
 
 onUnmounted(() => {
+  stopLoop()
+  stageObserver?.disconnect()
+  stageObserver = null
+  motionQuery?.removeEventListener?.('change', onMotionChange)
+  window.removeEventListener('resize', onResize)
   cleanupHero()
   cleanupCatalogObservers()
 })
@@ -390,585 +800,550 @@ onUnmounted(() => {
 <style scoped>
 .home-page {
   min-height: 100vh;
+  /* 价格与强调文字在深色玻璃面上的可读色：浅色沿用品牌蓝，深色提亮避免低对比 */
+  --price-accent: var(--brand-primary);
+  --link-accent: var(--brand-primary);
 }
+html.theme-dark .home-page {
+  --link-accent: #6cb8ff;
+}
+
 .container { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 
+/* ================= 首屏：月球迷航 · 成束流丝橱窗 ================= */
 .hero {
-  /* 环绕轨道参数：卡片基准尺寸 / 圆形半径 / 一圈时长 / 圆角 */
-  --orbit-card-w: 140px;
-  --orbit-card-h: 160px;
-  --orbit-radius: 264px;
-  --orbit-duration: 32s;
-  --orbit-corner: 32px;
-  /* 商品在卡内的占位比例（相对 160% 的图片画布）：70% 已超出卡片宽度，左右各裁掉一圈白边。
-     安全上限 ≈ 44% ÷ 商品在照片中的占比；调大更饱满，但填满画面的图转到 45° 附近会被削角 */
-  --orbit-photo-scale: 70%;
-  /* 旋转环整体横向偏移：偏右形成「左文右环」分栏；偏移量需保证环最左侧卡片不扫到文案列 */
-  --orbit-offset-x: clamp(150px, 18vw, 240px);
   position: relative;
-  background: transparent;
+  min-height: max(780px, calc(100vh - 64px));
+  min-height: max(780px, calc(100dvh - 64px));
+  overflow: hidden;
+}
+
+/* 中心标题（替代月球，居于星环正中） */
+.hero-sun {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 20;
+  width: 270px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  min-height: 720px;
-  /* 首屏只展示 Hero：撑满导航下方整个视口，让商品模块从折叠线以下开始 */
-  min-height: max(720px, calc(100vh - 64px));
-  min-height: max(720px, calc(100dvh - 64px));
+  pointer-events: none;
+}
+.hero-sun .hero-cta,
+.hero-sun .hero-secondary { pointer-events: auto; }
+.sun-star { width: 18px; height: 18px; color: var(--brand-primary); margin-bottom: 6px; }
+html.theme-dark .sun-star { color: #7cc4ff; }
+.sun-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  color: #5a6474;
+}
+html.theme-dark .sun-eyebrow { color: rgba(198, 214, 240, 0.76); }
+.sun-title {
+  margin: 0 0 8px;
+  font-family: "Smiley Sans Oblique", MiSans, "Alibaba PuHuiTi 3.0", "PingFang SC", sans-serif;
+  font-size: 52px;
+  font-weight: 400;
+  line-height: 1.06;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+html.theme-dark .sun-title { color: #f7f9fc; }
+.sun-subtitle {
+  margin: 0 0 13px;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  color: #4a5464;
+}
+html.theme-dark .sun-subtitle { color: rgba(228, 236, 248, 0.86); }
+.sun-actions { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.hero-cta.el-button {
+  height: 44px;
+  padding: 0 22px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  box-shadow: 0 10px 24px -10px rgba(0, 113, 227, 0.5);
+}
+.hero-cta.el-button:hover { background: var(--brand-primary-hover); border-color: var(--brand-primary-hover); }
+.hero-secondary {
+  appearance: none;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--transition-color), color var(--transition-color);
+}
+.hero-secondary:hover { border-color: var(--brand-primary-border); color: var(--link-accent); }
+.hero-secondary:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* 舞台与 SVG 流丝 */
+.galaxy-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.silk-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.silk-back-svg { z-index: 5; }
+.silk-front-svg { z-index: 22; }
+
+/* 单条完整闭环轨道：每轨一根闭合路径，单一颜色与线宽，背景均匀无色差 */
+.galaxy-stage { --orbit-line-stroke: rgba(42, 62, 92, 0.38); }
+html.theme-dark .galaxy-stage { --orbit-line-stroke: rgba(214, 229, 255, 0.62); }
+.orbit-loop-path {
+  fill: none;
+  stroke: var(--orbit-line-stroke);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 商品展品节点：贴轨道曲线飞行 */
+.planet-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform, opacity;
+}
+.planet-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  padding: 40px 0;
+  width: 96px;
+  height: 108px;
+  padding: 10px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 20px 38px -16px rgba(10, 18, 36, 0.32),
+    0 4px 12px -4px rgba(10, 18, 36, 0.14),
+    0 0 0 1px rgba(15, 23, 42, 0.05);
+  pointer-events: auto;
+  cursor: pointer;
+  text-decoration: none;
+  transition: box-shadow var(--transition-base);
 }
-.hero-inner {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
+.planet-card img {
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 24px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  /* 文案层横跨整个容器，透明区域需放行指针，避免挡住下方旋转卡片 */
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease-out);
   pointer-events: none;
 }
-.hero-inner .hero-cta { pointer-events: auto; }
-/* 左文右环分栏：文案列收窄，不延伸到旋转环下方 */
-.hero-inner .hero-subtitle,
-.hero-inner .hero-desc { max-width: 460px; }
-.hero-inner .hero-actions { pointer-events: auto; }
+.planet-card:not(.is-loading) img { opacity: 1; }
+.planet-card.is-loading {
+  pointer-events: none;
+  background: linear-gradient(100deg, rgba(255,255,255,0.96) 25%, rgba(230,236,245,0.96) 50%, rgba(255,255,255,0.96) 75%);
+  background-size: 200% 100%;
+  animation: planet-shimmer 1.5s linear infinite;
+}
+@keyframes planet-shimmer { to { background-position: -200% 0; } }
+.planet-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--brand-primary), 0 20px 38px -14px rgba(0, 113, 227, 0.35);
+}
 
-/* 眉标：标题上方的轻量引导标签 */
-.hero-eyebrow {
+.planet-tag {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 20px;
-  padding: 6px 14px;
+  max-width: 220px;
+  padding: 8px 13px;
   border-radius: 999px;
-  font-size: 14px;
-  color: var(--brand-primary);
-  background: color-mix(in srgb, var(--brand-primary) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--brand-primary) 22%, transparent);
-}
-/* 描述段落：补充卖点，撑起左栏文案量 */
-.hero-desc {
-  margin: 0 0 28px;
-  font-size: 16px;
-  line-height: 1.8;
-  color: var(--text-secondary);
-}
-/* 按钮组：主按钮独占一行 */
-.hero-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 36px;
-}
-
-/* 圆形旋转环：每个槽位先旋转角度、再沿半径外推，使矩形底边始终朝向圆心。
-   外层环整体旋转，框内图片反向旋转抵消环+槽位角度，保持直立；
-   减少动态效果时两个动画一起停在基准状态。 */
-.hero-orbit {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* 整体右移：不影响环自身旋转动画（动画在 .orbit-ring 上） */
-  transform: translateX(var(--orbit-offset-x, 0px));
-  pointer-events: none;
-}
-.orbit-ring {
-  position: relative;
-  width: calc(var(--orbit-radius) * 2);
-  height: calc(var(--orbit-radius) * 2);
-  flex: none;
-  animation: orbit-spin var(--orbit-duration) linear infinite;
-}
-.orbit-slot {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--orbit-card-w);
-  height: var(--orbit-card-h);
-  margin-left: calc(var(--orbit-card-w) / -2);
-  margin-top: calc(var(--orbit-card-h) / -2);
-  transform: rotate(var(--slot)) translateY(calc(var(--orbit-radius) * -1));
-  /* 与标题同拍：首帧即渲染骨架环，入场节奏和 .hero-title 的 0.5s 对齐 */
-  animation: orbit-slot-in 0.5s var(--ease-out) backwards;
-}
-.orbit-card {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--orbit-corner);
-  /* 商品图统一白底：卡片做成白色瓷片，白底图与卡面无缝，商品像是浮在瓷片上。
-     浅色主题下再靠 1px 内描边把瓷片从页面背景里分离出来，避免糊成一片。 */
-  background: #fff;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), inset 0 0 0 1px rgba(15, 23, 42, 0.06);
-  overflow: hidden;
-  pointer-events: auto;
-  text-decoration: none;
-  color: inherit;
-}
-/* 骨架卡：商品数据/主图未就绪时先占住槽位，环与标题同时出现，不再等接口和图片。
-   材质沿用全站玻璃体系；shimmer 属恒定运动，用 linear（与 .skeleton 一致）。 */
-.orbit-card--skeleton,
-.orbit-card.is-loading {
-  background: linear-gradient(100deg, var(--glass-bg) 25%, var(--bg-hover) 50%, var(--glass-bg) 75%);
-  background-size: 200% 100%;
-  border: 1px solid var(--glass-border);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.10), inset 0 1px 0 var(--glass-highlight);
-  animation: orbit-card-shimmer 1.6s linear infinite;
-}
-.orbit-card--skeleton {
-  pointer-events: none;
-}
-@keyframes orbit-card-shimmer {
-  to { background-position: -200% 0; }
-}
-.orbit-card:focus-visible {
-  outline: 2px solid var(--brand-primary);
-  outline-offset: 4px;
-}
-/* 图片放大到 160% 并反向旋转：卡片框转动时，照片内容保持直立且不露底。
-   160% 是「矩形绕中心旋转 45° 的外接框」所需的最小覆盖尺寸，保证任何角度都铺满卡片窗口。 */
-.orbit-photo {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 160%;
-  height: 160%;
-  margin-left: -80%;
-  margin-top: -80%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: orbit-photo-counter var(--orbit-duration) linear infinite;
-}
-.orbit-photo img {
-  display: block;
-  /* 完整展示商品：缩到卡片内切圆以内，卡片转到任何角度都裁不到商品本体；
-     超出内切圆的只有白底图的空白边角，被窗口裁掉也看不出来。 */
-  width: var(--orbit-photo-scale);
-  height: var(--orbit-photo-scale);
-  object-fit: contain;
-  /* 图片解码完成后逐张淡入：未就绪时露出卡片骨架底，单张慢图不再拖住整圈 */
-  opacity: 0;
-  transition: opacity 0.32s var(--ease-out);
-}
-.orbit-card:not(.is-loading) .orbit-photo img {
-  opacity: 1;
-}
-@keyframes orbit-spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes orbit-slot-in {
-  from { opacity: 0; }
-}
-@keyframes orbit-photo-counter {
-  from { transform: rotate(calc(var(--slot) * -1)); }
-  to { transform: rotate(calc(var(--slot) * -1 - 360deg)); }
-}
-/* 悬停/聚焦任意卡片：环与图片的反向动画同步暂停；移出后继续 */
-.hero-orbit.paused .orbit-ring,
-.hero-orbit.paused .orbit-photo {
-  animation-play-state: paused;
-}
-
-/* 页面切到后台 / 首屏滚出视口时暂停所有持续动画（公转、图片反向转、骨架高光、分类条滚动），
-   避免不可见时仍占用 CPU/GPU；路由切到其他页面时组件会卸载，动画自然停止。 */
-.hero.hero-idle .orbit-ring,
-.hero.hero-idle .orbit-photo,
-.hero.hero-idle .orbit-card--skeleton,
-.hero.hero-idle .orbit-card.is-loading,
-.hero.hero-idle .ticker-track {
-  animation-play-state: paused;
-}
-
-/* 右侧竖向分类滚动条：两段相同标签循环上移，上下渐隐 */
-.hero-ticker {
-  position: absolute;
-  right: 24px;
-  top: 50%;
-  /* 外框随最宽分类自适应，不再强制所有格子同宽 */
-  width: max-content;
-  min-width: 80px;
-  max-width: calc(100vw - 48px);
-  height: 224px;
-  transform: translateY(-50%);
-  overflow: hidden;
-  z-index: 1;
-  pointer-events: auto;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
-  animation: ticker-fade-in 0.4s var(--ease-out) backwards;
-}
-.ticker-track {
-  display: flex;
-  width: max-content;
-  min-width: 100%;
-  flex-direction: column;
-  align-items: flex-end;
-  animation: ticker-scroll 26s linear infinite;
-}
-.ticker-group {
-  display: flex;
-  width: max-content;
-  min-width: 100%;
-  flex-direction: column;
-  align-items: flex-end;
-}
-.ticker-tag {
-  display: block;
-  /* 每个分类格子按文字实际长度收缩/展开 */
-  width: fit-content;
-  min-width: 64px;
-  max-width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 16px;
-  padding: 8px 12px;
-  font-family: MiSans, "Alibaba PuHuiTi 3.0", "PingFang SC", "DengXian", "Microsoft YaHei", sans-serif;
-  font-size: 14px;
-  font-weight: 650;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.24);
+  color: #1d1d1f;
+  font-size: 12px;
   line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+html.theme-dark .planet-tag { background: rgba(24, 30, 44, 0.95); color: #f5f7fb; border-color: rgba(255, 255, 255, 0.12); }
+.planet-node[data-tip-pos="bottom"] .planet-tag { bottom: auto; top: calc(100% + 10px); }
+.planet-node[data-tip-pos="left"] .planet-tag { bottom: auto; top: 50%; left: auto; right: calc(100% + 10px); translate: 0 -50%; }
+.planet-node[data-tip-pos="right"] .planet-tag { bottom: auto; top: 50%; left: calc(100% + 10px); right: auto; translate: 0 -50%; }
+.planet-node.is-hovered .planet-tag { opacity: 1; }
+.tag-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.tag-price, .tag-go { font-weight: 700; color: var(--brand-primary); }
+html.theme-dark .tag-price, html.theme-dark .tag-go { color: #6cb8ff; }
+
+/* ================= 商品区 ================= */
+.home-content { padding: 16px 0 24px; }
+.home-section { margin-bottom: 40px; }
+.fallback-main { padding: 0; }
+.cat-section { margin-bottom: 36px; }
+
+.cat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.cat-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
   color: var(--text-primary);
-  background: var(--glass-bg);
+}
+.cat-side { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+
+/* 单一“查看全部”文字链接：替代重复的蓝胶囊与大号空格“更多卡” */
+.view-more {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 6px 2px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #4d5665;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color var(--transition-color);
+}
+html.theme-dark .view-more { color: #e2e6ee; }
+.view-more:hover { color: var(--link-accent); }
+.view-more .arrow-icon { transition: transform var(--dur-2) var(--ease-out); }
+.view-more:hover .arrow-icon { transform: translateX(3px); }
+.view-more:focus-visible { outline: none; color: var(--link-accent); box-shadow: 0 2px 0 var(--brand-primary); }
+
+/* 品类切换胶囊：单色反白选中态，把品牌蓝留给真正的主行动 */
+.catalog-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.catalog-tab {
+  appearance: none;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #4d5665;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color var(--transition-color), color var(--transition-color), border-color var(--transition-color), transform var(--dur-1) var(--ease-out);
+}
+html.theme-dark .catalog-tab {
+  background: rgba(20, 24, 32, 0.58);
+  color: #d8dde6;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.catalog-tab:hover { color: var(--text-primary); }
+html.theme-dark .catalog-tab:hover { color: #ffffff; }
+.catalog-tab.active,
+html.theme-dark .catalog-tab.active {
+  background: #1d1d1f;
+  color: #f5f5f7;
+  border-color: #1d1d1f;
+  font-weight: 600;
+}
+html.theme-dark .catalog-tab.active {
+  background: #f5f5f7;
+  color: #1d1d1f;
+  border-color: #f5f5f7;
+}
+.catalog-tab:active { transform: scale(0.97); }
+.catalog-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* 品类橱窗：一排 4 张等高方图卡，图片 1:1 contain 完整呈现不裁切 */
+.showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: auto;
+  gap: 20px;
+}
+.p-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
   overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: right;
-  transition: color var(--transition-color), background var(--transition-color), border-color var(--transition-color), transform 160ms var(--ease-out);
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+  /* 玻璃卡自身不做 opacity 入场动画，避免 backdrop-filter 采样闪帧 */
+  transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base);
 }
 @media (hover: hover) {
-  .ticker-tag:hover {
-    color: var(--brand-primary);
+  .p-card:hover {
+    transform: translateY(-3px);
     border-color: var(--brand-primary-border);
-    background: var(--bg-card);
-    transform: translateX(-3px);
+    box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight);
   }
 }
-/* 悬停/键盘聚焦时暂停滚动，方便点击 */
-.hero-ticker:hover .ticker-track,
-.hero-ticker:focus-within .ticker-track {
-  animation-play-state: paused;
+.p-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), inset 0 1px 0 var(--glass-highlight);
 }
-@keyframes ticker-scroll {
-  to { transform: translateY(-50%); }
+.card-img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  flex: none;
+  overflow: hidden;
+  background: #ffffff;
 }
-@keyframes ticker-fade-in {
-  from { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ticker-track { animation: none; }
-  .hero-ticker { overflow-y: auto; }
-}
-
-.hero-title {
-  font-family: "Smiley Sans Oblique", MiSans, "Alibaba PuHuiTi 3.0", "PingFang SC", "DengXian", "Microsoft YaHei", sans-serif;
-  font-size: clamp(40px, 4.5vw, 64px);
-  font-weight: 400;
-  margin: 0 0 16px;
-  line-height: 1.1;
-}
-.hero-subtitle {
-  font-size: 21px;
-  color: var(--text-secondary);
-  margin-bottom: 32px;
-  font-weight: 400;
-  min-height: 1.5em;
-}
-.typewriter-text { white-space: pre; }
-.typewriter-cursor {
-  display: inline-block; width: 2px; height: 1em;
-  background: var(--brand-primary); margin-left: 2px;
-  vertical-align: middle; opacity: 0;
-}
-.typewriter-cursor.blink {
-  animation: cursor-blink 0.9s steps(2, start) infinite;
-  opacity: 1;
-}
-@keyframes cursor-blink { to { opacity: 0; } }
-.hero-cta { height: 52px; padding: 0 36px; font-size: 17px; border-radius: 8px; }
-
-/* 首屏：眉标 → 标题 → 副标题 → 描述 → 按钮，依次轻轻浮上来（只在进页面时播一次） */
-.hero-eyebrow { animation: hero-rise 0.5s var(--ease-out) backwards; }
-.hero-title { animation: hero-rise 0.5s var(--ease-out) 60ms backwards; }
-.hero-subtitle { animation: hero-rise 0.5s var(--ease-out) 120ms backwards; }
-.hero-desc { animation: hero-rise 0.5s var(--ease-out) 180ms backwards; }
-.hero-actions { animation: hero-rise 0.5s var(--ease-out) 240ms backwards; }
-@keyframes hero-rise {
-  from { opacity: 0; transform: translateY(12px); }
-}
-
-.main-content { padding: 48px 20px 80px; }
-
-/* ===== 分类分区展示 ===== */
-.cat-section { margin-bottom: 44px; }
-.cat-header {
-  display: flex; align-items: baseline; justify-content: space-between;
-  margin-bottom: 16px;
-}
-.cat-title { font-size: 24px; font-weight: 600; color: var(--text-primary); }
-.cat-side { display: flex; align-items: center; gap: 22px; }
-.view-more {
-  font-size: 13px; color: var(--brand-primary); cursor: pointer;
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 6px 14px; border-radius: 20px;
-  background: var(--brand-primary-soft);
-  transition: background var(--transition-color), color var(--transition-color), box-shadow var(--transition-color);
-}
-.view-more:hover {
-  background: var(--brand-primary);
-  color: #fff;
-  box-shadow: 0 2px 10px rgba(64, 158, 255, 0.35);
-}
-.view-more .arrow-icon {
-  transition: transform var(--transition-base);
-}
-.view-more:hover .arrow-icon {
-  transform: translateX(3px);
-}
-
-.cat-grid {
-  display: grid;
-  grid-template-columns: 224px repeat(4, 1fr);
-  grid-auto-rows: 300px;
-  gap: 14px;
-}
-.cat-banner {
-  grid-row: 1 / 3; border-radius: 10px; overflow: hidden;
-  position: relative; cursor: pointer;
-  /* 磨砂玻璃：图片加载/透明区透出 webp 背景，与全站玻璃体系一致 */
-  background: var(--glass-bg);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
-}
-.cat-banner img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.25s var(--ease-out); }
-@media (hover: hover) {
-  .cat-banner:hover img { transform: scale(1.04); }
-}
-.cat-banner .banner-text {
-  position: absolute; left: 0; right: 0; top: 0;
-  padding: 22px 14px 40px; text-align: center; color: #fff;
-  background: linear-gradient(rgba(0,0,0,.5), transparent);
-  text-shadow: 0 1px 8px rgba(0,0,0,.45);
-}
-.cat-banner .banner-text h3 { font-size: 18px; font-weight: 600; margin: 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cat-banner .banner-text p { font-size: 13px; opacity: .92; margin: 0; }
-
-.p-card {
-  /* 磨砂玻璃卡（替代实底 var(--bg-card)）：背景/描边/投影/顶部高光全量玻璃化 */
-  background: var(--glass-bg);
-  border-radius: 10px;
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
-  display: flex; flex-direction: column; align-items: center;
-  padding: 22px 16px 18px; cursor: pointer;
-  transition: transform var(--transition-base), box-shadow var(--transition-color); overflow: hidden;
-  animation: card-rise 0.48s var(--ease-out) backwards;
+.card-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  transition: transform 0.3s var(--ease-out);
 }
 @media (hover: hover) {
-  .p-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight); }
+  .p-card:hover .card-img img { transform: scale(1.035); }
 }
-.p-card img { width: 140px; height: 140px; object-fit: cover; margin-bottom: 14px; border-radius: 10px; background: #fff; }
-.p-name { font-size: 14px; font-weight: 500; text-align: center; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.p-desc { font-size: 12px; color: var(--text-muted); margin-top: 6px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.p-price { margin-top: auto; padding-top: 12px; font-size: 14px; }
-.p-price .cur { color: var(--brand-primary); font-weight: 600; }
+.card-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: space-between;
+}
+.p-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.p-price { font-size: 17px; font-weight: 700; color: var(--text-primary); line-height: 1.25; }
+.p-sales { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
 
-.more-card {
-  background: var(--glass-bg);
-  border-radius: 10px;
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer; transition: transform var(--transition-base), box-shadow var(--transition-color), border-color var(--transition-color);
+/* 首次加载骨架：复用 .skeleton 流光，不闪白 */
+.sk-card { pointer-events: none; background: var(--glass-bg); min-height: 340px; }
+.sk-card::after {
+  content: '';
+  display: block;
+  flex: 1;
+  margin: 12px;
+  border-radius: var(--radius-md);
+  background: var(--glass-hover);
 }
-@media (hover: hover) {
-  .more-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight); border-color: var(--brand-primary); }
-}
-.more-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.more-txt { font-size: 16px; font-weight: 600; color: var(--text-secondary); transition: color var(--transition-color); }
-.more-sub { font-size: 12px; color: var(--text-muted); }
-.more-arrow { margin-top: 2px; color: var(--brand-primary); transition: transform var(--transition-base); }
-.more-card:hover .more-txt { color: var(--brand-primary); }
-.more-card:hover .more-arrow { transform: translateX(3px); }
 
-/* ===== 产品网格（热门/新品/精选） ===== */
-.product-section { margin-bottom: 20px; }
+/* 非品类网格卡（后台开启热门/新品模块时使用） */
 .spu-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 24px;
+  gap: 20px;
 }
 .spu-card {
-  /* 磨砂玻璃卡：白底 → 玻璃。商品图 cover 不透明内容自然呈现；信息区/描边透出玻璃 */
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
   background: var(--glass-bg);
-  border-radius: 22px; overflow: hidden;
-  cursor: pointer; border: 1px solid var(--glass-border);
+  border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
   backdrop-filter: var(--backdrop-blur);
   -webkit-backdrop-filter: var(--backdrop-blur);
   transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base);
-  animation: card-rise 0.48s var(--ease-out) backwards;
 }
-.spu-image { aspect-ratio: 1; overflow: hidden; background: var(--bg-hover); position: relative; }
-.spu-image img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s var(--ease-out); }
 @media (hover: hover) {
-  .spu-card:hover { transform: var(--hover-lift); box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight); border-color: var(--brand-primary-border); }
-  .spu-card:hover .spu-image img { transform: scale(1.05); }
+  .spu-card:hover { transform: translateY(-3px); border-color: var(--brand-primary-border); box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight); }
 }
+.spu-card:focus-within { box-shadow: var(--focus-ring), inset 0 1px 0 var(--glass-highlight); }
+.spu-image { aspect-ratio: 1; overflow: hidden; background: #f4f6f9; position: relative; }
+.spu-image img { width: 100%; height: 100%; object-fit: cover; }
 .fav-btn {
   position: absolute; top: 12px; right: 12px; width: 34px; height: 34px;
-  border-radius: 50%; border: none;
-  background: rgba(0,0,0,0.35); backdrop-filter: blur(8px);
-  color: rgba(255,255,255,0.9); font-size: 18px;
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  transition: background var(--transition-color), color var(--transition-color), transform var(--transition-base); line-height: 1; padding: 0;
+  border-radius: 50%; border: none; z-index: 2;
+  background: rgba(0,0,0,0.38); backdrop-filter: blur(8px);
+  color: rgba(255,255,255,0.92); font-size: 18px;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; padding: 0;
 }
-@media (hover: hover) {
-  .fav-btn:hover { background: rgba(0,0,0,0.55); transform: scale(1.15); }
-}
-.fav-btn.active { color: var(--status-danger); background: rgba(255,59,48,0.18); }
-.spu-info { padding: 18px 20px 22px; }
-.spu-name { font-size: 15px; color: var(--text-primary); margin: 0 0 10px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 45px; }
-.spu-bottom { display: flex; justify-content: space-between; align-items: center; }
-.spu-meta { font-size: 12px; color: var(--text-muted); margin: -2px 0 8px; }
+.fav-btn.active { color: #ff6b64; background: rgba(255,59,48,0.22); }
+.spu-info { padding: 16px 18px 18px; }
+.spu-name { font-size: 15px; color: var(--text-primary); margin: 0 0 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 43px; }
+.stretched-link { color: inherit; text-decoration: none; }
+.stretched-link::after { content: ''; position: absolute; inset: 0; }
+.stretched-link:focus-visible { outline: none; }
+.spu-meta { font-size: 12px; color: var(--text-muted); margin: -4px 0 8px; }
+.spu-bottom { display: flex; justify-content: space-between; align-items: center; position: relative; z-index: 2; }
+.spu-bottom .spu-price { pointer-events: none; }
 .spu-price { color: var(--text-primary); font-size: 18px; font-weight: 700; }
 .add-cart-btn { border-radius: 8px; }
 
-/* 商品卡从下向上浮现：数据滚动加载完成后逐张入场 */
-@keyframes card-rise {
-  from { opacity: 0; transform: translateY(28px); }
-}
-.product-pending .cat-grid,
-.product-pending .spu-grid { min-height: 260px; }
-.cat-banner {
-  animation: card-rise 0.52s var(--ease-out) backwards;
-}
-.more-card {
-  animation: card-rise 0.48s var(--ease-out) 240ms backwards;
-}
-.cat-grid .p-card:nth-child(2) { animation-delay: 0ms; }
-.cat-grid .p-card:nth-child(3) { animation-delay: 30ms; }
-.cat-grid .p-card:nth-child(4) { animation-delay: 60ms; }
-.cat-grid .p-card:nth-child(5) { animation-delay: 90ms; }
-.cat-grid .p-card:nth-child(6) { animation-delay: 120ms; }
-.cat-grid .p-card:nth-child(7) { animation-delay: 150ms; }
-.cat-grid .p-card:nth-child(8) { animation-delay: 180ms; }
-.spu-grid .spu-card:nth-child(2) { animation-delay: 30ms; }
-.spu-grid .spu-card:nth-child(3) { animation-delay: 60ms; }
-.spu-grid .spu-card:nth-child(4) { animation-delay: 90ms; }
-.spu-grid .spu-card:nth-child(5) { animation-delay: 120ms; }
-.spu-grid .spu-card:nth-child(6) { animation-delay: 150ms; }
-.spu-grid .spu-card:nth-child(7) { animation-delay: 180ms; }
-.spu-grid .spu-card:nth-child(8) { animation-delay: 210ms; }
-/* 减少动态效果：入场本来就是极短的透明度变化，这里再去掉排队延迟 */
-@media (prefers-reduced-motion: reduce) {
-  .hero-title,
-  .hero-subtitle,
-  .hero-cta,
-  .cat-banner,
-  .more-card,
-  .p-card,
-  .spu-card { animation-delay: 0ms !important; }
-}
-
-/* ===== 领券入口 ===== */
-.coupon-entry-card {
-  background: linear-gradient(135deg, #fff8f0, #fff0e0);
-  border-radius: var(--radius-lg); cursor: pointer;
-  transition: transform var(--transition-base), box-shadow var(--transition-color); border: 1px solid #ffe0c0;
-}
-@media (hover: hover) {
-  .coupon-entry-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(255,140,0,0.15); }
-}
-.coupon-entry-inner {
-  display: flex; align-items: center; gap: 18px;
-  padding: 28px 32px;
-}
-.coupon-entry-icon { font-size: 40px; }
-.coupon-entry-title { font-size: 20px; font-weight: 600; color: var(--text-primary); }
-.coupon-entry-desc { font-size: 14px; color: var(--text-secondary); margin-top: 4px; }
-.coupon-entry-arrow { font-size: 28px; color: #e09040; margin-left: auto; }
-
-/* ===== Load more / 筛选 ===== */
 .load-more-tip { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 24px 0; color: var(--text-secondary); font-size: 14px; }
 .load-more-tip.no-more { color: var(--text-muted); }
 
-/* 移动端适配 */
-@media (max-width: 1000px) {
-  .cat-grid { grid-template-columns: repeat(2, 1fr); grid-template-rows: none; }
-  .cat-banner { grid-row: auto; min-height: 220px; }
+/* 领券入口：玻璃卡 + 克制的暖色图标底 */
+.coupon-entry-card {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 26px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--transition-base), border-color var(--transition-color);
+}
+.coupon-entry-card:hover { border-color: rgba(255, 149, 0, 0.4); }
+.coupon-entry-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.coupon-entry-icon {
+  flex: none;
+  width: 44px; height: 44px;
+  border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #d97706;
+  background: rgba(255, 149, 0, 0.14);
+}
+.coupon-entry-text { display: flex; flex-direction: column; gap: 4px; }
+.coupon-entry-title { font-size: 17px; font-weight: 600; color: var(--text-primary); }
+.coupon-entry-desc { font-size: 13px; color: var(--text-secondary); }
+.coupon-entry-arrow { font-size: 22px; color: var(--text-secondary); margin-left: auto; }
+
+.ad-banner-img { width: 100%; border-radius: var(--radius-lg); display: block; }
+.ad-banner-link.clickable { display: block; cursor: pointer; }
+.ad-banner-link:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 4px; border-radius: var(--radius-lg); }
+
+/* ================= 响应式 ================= */
+@media (max-width: 1200px) and (min-width: 961px) {
+  .sun-title { font-size: 46px; }
+  .hero-sun { width: 246px; }
+  .sun-subtitle { font-size: 14px; margin-bottom: 14px; }
+  .hero-cta.el-button { height: 42px; padding: 0 18px; font-size: 13px; }
+  .hero-secondary { height: 42px; padding: 0 13px; font-size: 12px; }
+}
+@media (max-width: 1080px) {
+  .showcase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
 }
 
-/* 中窄屏：环略缩小 + 右移余量有限，进一步收紧避免卡片扫到文案列 */
-@media (max-width: 1400px) and (min-width: 1161px) {
+@media (max-width: 960px) {
+  /* 手机端：上方中心标题，下方一盘闭合星环（轨道中心即舞台中心） */
   .hero {
-    --orbit-radius: 230px;
-    --orbit-card-w: 124px;
-    --orbit-card-h: 142px;
+    min-height: auto;
+    padding: 36px 12px 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
   }
-}
-
-/* 窄屏轨道已隐藏，文案块保持垂直居中，仅收紧留白 */
-@media (max-width: 1160px) {
-  .hero-orbit { display: none; }
-}
-@media (max-width: 860px) {
-  .hero {
-    min-height: max(520px, calc(100vh - 64px));
-    min-height: max(520px, calc(100dvh - 64px));
-    padding: var(--space-3xl) 0;
+  .hero-sun {
+    position: relative;
+    left: auto;
+    top: auto;
+    transform: none;
+    order: 1;
+    width: 100%;
   }
-  .hero-ticker { display: none; }
+  .sun-title { font-size: 42px; }
+  .sun-subtitle { font-size: 14px; }
+  .galaxy-stage {
+    position: relative;
+    inset: auto;
+    order: 2;
+    width: 100%;
+    height: 300px;
+    margin-top: 12px;
+  }
+  .planet-card { width: 56px; height: 64px; padding: 6px; border-radius: 14px; }
+  .planet-tag { display: none; }
 }
-
-/* 手机端（≤768px）：收紧留白，商品网格降为两列 */
 @media (max-width: 768px) {
   .container { padding: 0 16px; }
-  .hero-inner { padding: 0 16px; }
-  .main-content { padding: 26px 16px 48px; }
-  .hero-eyebrow { margin-bottom: 14px; }
-  .hero-subtitle { font-size: 18px; margin-bottom: 22px; }
-  .hero-desc { font-size: 15px; margin-bottom: 22px; }
-  .hero-cta { height: 48px; padding: 0 30px; font-size: 16px; }
-  .cat-section { margin-bottom: 30px; }
-  .cat-header { flex-wrap: wrap; gap: 10px; }
+  .home-content { padding-top: 4px; }
+  .home-section { margin-bottom: 30px; }
   .cat-title { font-size: 20px; }
-  /* 两列网格下大图横幅不再跨行（内联 style 的 gridRow 用 !important 压掉） */
-  .cat-banner { grid-row: auto !important; min-height: 180px; }
-  .cat-grid { gap: 10px; grid-auto-rows: auto; }
-  .p-card { padding: 14px 10px 12px; }
-  .p-card img { width: 100%; max-width: 150px; height: auto; aspect-ratio: 1; }
-  .spu-grid { gap: 12px; grid-template-columns: repeat(2, 1fr); }
-  .spu-card { border-radius: 16px; }
+  .cat-header { margin-bottom: 14px; }
+
+  /* 手机端品类胶囊横滑不换行，保持单列清爽节奏 */
+  .catalog-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    margin-bottom: 16px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .catalog-tabs::-webkit-scrollbar { display: none; }
+  .catalog-tab { min-height: 38px; padding: 0 15px; font-size: 13px; flex-shrink: 0; }
+
+  .showcase-grid { gap: 12px; }
+  .card-body { padding: 10px 12px 12px; gap: 6px; }
+  .p-name { font-size: 13px; }
+  .p-price { font-size: 15px; }
+  .p-sales { font-size: 11px; }
   .spu-info { padding: 12px 12px 14px; }
-  .spu-name { font-size: 14px; min-height: auto; -webkit-line-clamp: 2; }
-  .spu-price { font-size: 16px; }
+  .spu-name { font-size: 14px; min-height: auto; }
   .add-cart-btn { transform: scale(0.92); transform-origin: right center; }
-  .coupon-entry-inner { padding: 20px; gap: 14px; }
 }
 
-/* 小屏手机（≤480px）：进一步压缩字号与卡片内边距 */
-@media (max-width: 480px) {
-  .hero-eyebrow { font-size: 12px; padding: 5px 12px; }
-  .hero-subtitle { font-size: 16px; }
-  .hero-cta { height: 46px; padding: 0 26px; font-size: 15px; }
-  .p-card img { max-width: 118px; }
+@media (prefers-reduced-motion: reduce) {
+  .planet-card.is-loading { animation: none; }
+  .planet-tag { transition: none; }
 }
 </style>

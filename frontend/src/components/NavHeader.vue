@@ -35,15 +35,13 @@
           @blur="navPanelOpen = false"
           :debounce="300"
         >
-          <template #prefix>
-            <el-icon :size="15"><Search /></el-icon>
-          </template>
           <template #suffix>
             <el-button
               class="search-btn"
               :icon="Search"
-              circle
-              size="small"
+              text
+              aria-label="搜索"
+              title="搜索"
               @click="doSearch"
               :disabled="!searchKeyword.trim()"
             />
@@ -78,28 +76,35 @@
       </div>
       <div class="user-area">
         <ThemeToggle />
-        <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="msg-bell">
-          <el-button circle class="bell-btn" @click="goMessages">
-            <el-icon :size="18"><Bell /></el-icon>
-          </el-button>
-        </el-badge>
-        <span class="nickname">{{ userStore.nickname || '用户' }}</span>
-        <el-dropdown popper-class="user-menu-popper" @command="handleCommand">
-          <el-button class="user-menu-btn">我的 ▾</el-button>
-          <template #dropdown>
-            <el-dropdown-menu class="user-menu-dropdown">
-              <el-dropdown-item command="profile">个人中心</el-dropdown-item>
-              <el-dropdown-item command="browse">浏览记录</el-dropdown-item>
-              <el-dropdown-item command="messages">我的消息</el-dropdown-item>
-              <el-dropdown-item command="aftersale">我的售后</el-dropdown-item>
-              <el-dropdown-item command="wallet">我的钱包</el-dropdown-item>
-              <el-dropdown-item command="address">收货地址</el-dropdown-item>
-              <el-dropdown-item command="points">积分商城</el-dropdown-item>
-              <el-dropdown-item command="favorites">我的收藏</el-dropdown-item>
-              <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <template v-if="userStore.token">
+          <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="msg-bell">
+            <el-button circle class="bell-btn" aria-label="消息通知" @click="goMessages">
+              <el-icon :size="18"><Bell /></el-icon>
+            </el-button>
+          </el-badge>
+          <span class="nickname">{{ userStore.nickname || '我的账号' }}</span>
+          <el-dropdown popper-class="user-menu-popper" @command="handleCommand">
+            <el-button class="user-menu-btn">我的 ▾</el-button>
+            <template #dropdown>
+              <el-dropdown-menu class="user-menu-dropdown">
+                <el-dropdown-item command="cart">购物车</el-dropdown-item>
+                <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+                <el-dropdown-item command="browse">浏览记录</el-dropdown-item>
+                <el-dropdown-item command="messages">我的消息</el-dropdown-item>
+                <el-dropdown-item command="aftersale">我的售后</el-dropdown-item>
+                <el-dropdown-item command="wallet">我的钱包</el-dropdown-item>
+                <el-dropdown-item command="address">收货地址</el-dropdown-item>
+                <el-dropdown-item command="points">积分商城</el-dropdown-item>
+                <el-dropdown-item command="favorites">我的收藏</el-dropdown-item>
+                <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </template>
+        <div v-else class="guest-auth">
+          <router-link to="/login" class="guest-login">登录</router-link>
+          <router-link to="/register" class="guest-register">注册</router-link>
+        </div>
         <button
           type="button"
           class="menu-toggle"
@@ -126,22 +131,34 @@
           <span>{{ item.label }}</span>
         </router-link>
         <div class="mobile-menu-divider"></div>
-        <a class="mobile-menu-item" @click.prevent="handleCommand('cart')">
+        <router-link to="/cart" class="mobile-menu-item">
           <el-icon class="mobile-menu-icon"><ShoppingCartFull /></el-icon>
           <span>购物车</span>
-        </a>
-        <a class="mobile-menu-item" @click.prevent="handleCommand('profile')">
-          <el-icon class="mobile-menu-icon"><User /></el-icon>
-          <span>个人中心</span>
-        </a>
-        <a class="mobile-menu-item" @click.prevent="handleCommand('points')">
-          <el-icon class="mobile-menu-icon"><Present /></el-icon>
-          <span>积分商城</span>
-        </a>
-        <a class="mobile-menu-item" @click.prevent="handleCommand('logout')">
-          <el-icon class="mobile-menu-icon"><SwitchButton /></el-icon>
-          <span>退出登录</span>
-        </a>
+        </router-link>
+        <template v-if="userStore.token">
+          <router-link to="/me" class="mobile-menu-item">
+            <el-icon class="mobile-menu-icon"><User /></el-icon>
+            <span>个人中心</span>
+          </router-link>
+          <router-link to="/points" class="mobile-menu-item">
+            <el-icon class="mobile-menu-icon"><Present /></el-icon>
+            <span>积分商城</span>
+          </router-link>
+          <a class="mobile-menu-item" @click.prevent="handleCommand('logout')">
+            <el-icon class="mobile-menu-icon"><SwitchButton /></el-icon>
+            <span>退出登录</span>
+          </a>
+        </template>
+        <template v-else>
+          <router-link to="/login" class="mobile-menu-item">
+            <el-icon class="mobile-menu-icon"><User /></el-icon>
+            <span>登录</span>
+          </router-link>
+          <router-link to="/register" class="mobile-menu-item">
+            <el-icon class="mobile-menu-icon"><Present /></el-icon>
+            <span>注册新账号</span>
+          </router-link>
+        </template>
       </div>
     </transition>
   </header>
@@ -611,7 +628,50 @@ function handleLogoClick() {
 .bell-btn:hover { color: var(--brand-primary); }
 
 .search-box { margin: 0 12px; position: relative; }
-.nav-search { width: 260px; }
+.nav-search { width: 248px; }
+
+/* 顶栏游客态：清晰区分未登录与已登录，不再对游客展示假昵称“用户”和退出登录 */
+.guest-auth {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.guest-login {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  transition: color var(--transition-color), background-color var(--transition-color);
+}
+.guest-login:hover {
+  color: var(--brand-primary);
+  background: var(--glass-hover);
+}
+.guest-register {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  border: 1px solid var(--brand-primary-border);
+}
+html.theme-dark .guest-register {
+  color: #5ea8ff;
+}
+.guest-auth a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 
 /* 顶栏搜索框 —— 磨砂玻璃质感（与搜索面板、全站玻璃规范同一套材质）。
  * 注意：class="nav-search" 会被 el-autocomplete 透传到内部 el-input 上，
@@ -773,6 +833,13 @@ html.theme-dark .nav-history-panel {
   }
   .user-menu-btn {
     display: none;
+  }
+  /* 窄屏只保留顶栏“登录”文字入口，注册放到汉堡菜单里，给搜索框留足宽度 */
+  .guest-register {
+    display: none;
+  }
+  .guest-login {
+    padding: 0 6px;
   }
   .user-area {
     gap: 4px;

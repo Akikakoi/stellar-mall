@@ -12,14 +12,15 @@ import { loadOrbitRecent, rememberOrbitRecent } from '@/utils/orbitRecent'
 const ORBIT_CACHE_TTL = 60 * 1000
 let orbitCache: { products: any[]; at: number } | null = null
 
-/** 每屏环绕展示的商品数量（与参考站一致，8 张） */
-const ORBIT_DISPLAY_COUNT = 8
+/** 太阳系橱窗行星总数：内轨 1 + 中轨 2 + 外轨 4 = 7 颗 */
+const ORBIT_DISPLAY_COUNT = 7
 
 export function useHomeHero(fallbackProducts: () => any[]) {
   const subtitleText = ref('')
   const showCursor = ref(true)
   const fullSubtitle = '把星河，装入购物车'
   let typewriterTimer: ReturnType<typeof setInterval> | null = null
+  let cursorTimer: ReturnType<typeof setTimeout> | null = null
 
   /** Hero 环绕轨道商品（管理端配置候选池；未配置时每次刷新从整个商品库随机抽取） */
   const orbitProducts = ref<any[]>([])
@@ -76,19 +77,32 @@ export function useHomeHero(fallbackProducts: () => any[]) {
       clearInterval(typewriterTimer)
       typewriterTimer = null
     }
+    if (cursorTimer !== null) {
+      clearTimeout(cursorTimer)
+      cursorTimer = null
+    }
   }
 
   /**
-   * 启动 Hero 区域打字机动画效果，逐字显示副标题文本
+   * 启动 Hero 区域打字机动画效果，逐字显示副标题文本。
+   * 系统开启减少动态效果时直接给出完整文案，不逐字跳动。
    */
   function startTypewriter() {
+    stopTypewriter()
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      subtitleText.value = fullSubtitle
+      showCursor.value = false
+      return
+    }
     subtitleText.value = ''
     showCursor.value = true
     let i = 0
-    stopTypewriter()
     typewriterTimer = setInterval(() => {
       if (i < fullSubtitle.length) { subtitleText.value += fullSubtitle[i]; i++ }
-      else { stopTypewriter(); setTimeout(() => { showCursor.value = false }, 3000) }
+      else {
+        stopTypewriter()
+        cursorTimer = setTimeout(() => { showCursor.value = false; cursorTimer = null }, 3000)
+      }
     }, 120)
   }
 

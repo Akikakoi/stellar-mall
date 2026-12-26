@@ -5,7 +5,7 @@
         <h2 class="rail-title">{{ title }}</h2>
         <p v-if="displayNote && !hideNote" class="rail-note">{{ displayNote }}</p>
       </div>
-      <span class="rail-badge" :class="{ personalized }">{{ personalized ? '为你推荐' : '热门推荐' }}</span>
+      <span v-if="personalized" class="rail-badge personalized">为你推荐</span>
     </div>
 
     <div v-if="loading" class="rec-grid">
@@ -23,14 +23,22 @@
         v-for="(item, index) in items"
         :key="item.id"
         class="rec-card"
-        @click="goDetail(item, index)"
       >
         <div class="rec-img-wrap">
           <img :src="ossThumb(item.mainImage, 480) || __PH" :alt="item.name" loading="lazy" v-placeholder />
         </div>
         <div class="rec-body">
-          <h3 class="rec-name" :title="item.name">{{ item.name }}</h3>
-          <p class="rec-reason" :title="item.reason">{{ item.reason }}</p>
+          <h3 class="rec-name">
+            <a
+              class="rec-link"
+              :href="`/spu/${item.id}`"
+              target="_blank"
+              rel="noopener"
+              :title="item.name"
+              @click="handleCardLinkClick($event, item, index)"
+            >{{ item.name }}</a>
+          </h3>
+          <p v-if="item.reason" class="rec-reason" :title="item.reason">{{ item.reason }}</p>
           <div class="rec-bottom">
             <span class="rec-price">¥{{ Number(item.minPrice || 0).toFixed(2) }}</span>
             <span class="rec-cat">{{ item.categoryName }}</span>
@@ -93,8 +101,9 @@ let exposureTracked = false
 const visible = computed(() => loading.value || items.value.length > 0)
 const displayNote = computed(() => {
   if (props.note) return props.note
-  if (apiNote.value) return apiNote.value
-  return personalized.value ? '根据你的浏览与购买偏好推荐' : '按近期热度为你推荐'
+  // 后端冷启动提示“暂无行为数据：先按热度推荐”是内部算法口径，对用户转成购物语言
+  if (apiNote.value && !apiNote.value.includes('暂无行为数据')) return apiNote.value
+  return personalized.value ? '根据你的浏览与购买偏好挑选' : '近期人气好物'
 })
 
 function trackExposure() {
@@ -157,7 +166,7 @@ async function load() {
   }
 }
 
-function goDetail(item: RecommendItem, index: number) {
+function handleCardLinkClick(e: MouseEvent, item: RecommendItem, index: number) {
   track('view_item', {
     spuId: item.id,
     categoryId: item.categoryId,
@@ -172,11 +181,9 @@ function goDetail(item: RecommendItem, index: number) {
       abBucket: abBucket.value
     }
   })
-  const href = router.resolve(`/spu/${item.id}`).href
-  if (props.openInNewTab) {
-    window.open(href, '_blank', 'noopener,noreferrer')
-  } else {
-    router.push(href)
+  if (!props.openInNewTab) {
+    e.preventDefault()
+    router.push(`/spu/${item.id}`)
   }
 }
 
@@ -234,8 +241,11 @@ onBeforeUnmount(() => {
 
 .rail-badge.personalized {
   color: var(--brand-primary);
-  border-color: color-mix(in srgb, var(--brand-primary) 35%, transparent);
+  border-color: color-mix(in srgb, var(--brand-primary) 28%, transparent);
   background: color-mix(in srgb, var(--brand-primary) 10%, transparent);
+}
+html.theme-dark .rail-badge.personalized {
+  color: #5ea8ff;
 }
 
 .rec-grid {
@@ -245,19 +255,30 @@ onBeforeUnmount(() => {
 }
 
 .rec-card {
+  position: relative;
   min-width: 0;
   overflow: hidden;
   cursor: pointer;
-  border-radius: 14px;
-  border: 1px solid var(--border-base);
-  background: var(--bg-card);
-  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  transition: transform var(--transition-base), box-shadow var(--transition-color), border-color var(--transition-color);
 }
 
-.rec-card:hover {
-  transform: translateY(-4px);
-  border-color: color-mix(in srgb, var(--brand-primary) 28%, var(--border-base));
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.08);
+@media (hover: hover) {
+  .rec-card:hover {
+    transform: translateY(-4px);
+    border-color: color-mix(in srgb, var(--brand-primary) 28%, transparent);
+    box-shadow: var(--shadow-md), inset 0 1px 0 var(--glass-highlight);
+  }
+}
+
+.rec-card:focus-within {
+  border-color: var(--brand-primary-border);
+  box-shadow: var(--focus-ring), inset 0 1px 0 var(--glass-highlight);
 }
 
 .rec-img-wrap {
@@ -277,19 +298,33 @@ onBeforeUnmount(() => {
 
 .rec-card:hover .rec-img-wrap img { transform: scale(1.04); }
 
-.rec-body { padding: 12px 14px 14px; }
+.rec-body { padding: 14px 16px 16px; }
 
 .rec-name {
   margin: 0;
   font-size: 14px;
-  line-height: 1.4;
-  font-weight: 600;
+  line-height: 1.45;
+  font-weight: 500;
   color: var(--text-primary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 39px;
+  min-height: 40px;
+}
+
+/* stretched-link：整张卡可点、Tab 只停一次，屏幕阅读器读到清晰链接名 */
+.rec-link {
+  color: inherit;
+  text-decoration: none;
+}
+.rec-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.rec-link:focus-visible {
+  outline: none;
 }
 
 .rec-reason {
@@ -313,7 +348,7 @@ onBeforeUnmount(() => {
 .rec-price {
   font-size: 17px;
   font-weight: 700;
-  color: var(--status-danger);
+  color: var(--text-primary);
 }
 
 .rec-cat {

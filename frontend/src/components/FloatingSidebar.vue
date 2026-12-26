@@ -1,19 +1,19 @@
 <template>
   <div class="floating-sidebar" ref="sidebarRef" :class="{ 'is-hidden': !showSidebar }">
     <div class="sidebar-inner">
-      <div v-for="item in items" :key="item.key" class="sidebar-item" @click="item.action">
+      <button v-for="item in items" :key="item.key" type="button" class="sidebar-item" :title="item.label" :aria-label="item.label" @click="item.action">
         <el-badge :value="item.badge" :hidden="!item.badge" :max="99">
           <el-icon :size="22"><component :is="item.icon" /></el-icon>
         </el-badge>
         <span class="sidebar-label">{{ item.label }}</span>
-      </div>
+      </button>
 
       <div class="sidebar-divider" v-show="showBackTop"></div>
 
-      <div class="sidebar-item" v-show="showBackTop" @click="scrollToTop">
+      <button type="button" class="sidebar-item" v-show="showBackTop" title="回到顶部" aria-label="回到顶部" @click="scrollToTop">
         <el-icon :size="22"><Top /></el-icon>
         <span class="sidebar-label">顶部</span>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -184,6 +184,10 @@ watch(() => route.path, () => {
 }
 
 .sidebar-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -195,6 +199,10 @@ watch(() => route.path, () => {
   color: var(--text-secondary);
   transition: background var(--transition-color), color var(--transition-color), transform 160ms var(--ease-out);
   min-width: 60px;
+}
+.sidebar-item:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 .sidebar-item:hover {
   background: var(--glass-hover);
@@ -222,6 +230,21 @@ watch(() => route.path, () => {
   35% { transform: translateY(-50%) translateX(100%) scale(1.35); }
   70% { transform: translateY(-50%) translateX(100%) scale(0.94); }
   100% { transform: translateY(-50%) translateX(100%) scale(1); }
+}
+
+/* 中宽桌面（1264–1359px）：收成纯图标窄轨，避开 1200px 内容列右侧 */
+@media (min-width: 1264px) and (max-width: 1359px) {
+  .floating-sidebar { right: 8px; }
+  .sidebar-inner { padding: 4px; }
+  .sidebar-item { min-width: 0; width: 38px; height: 38px; padding: 0; }
+  .sidebar-label { display: none; }
+  .sidebar-divider { margin: 2px 4px; }
+}
+
+/* 769–1263px：固定侧栏会压住容器右列卡片，隐藏竖向浮栏（顶栏「我的 → 购物车」保留入口）。
+   移动端 ≤768px 仍沿用底部横条，不受影响。 */
+@media (min-width: 769px) and (max-width: 1263px) {
+  .floating-sidebar { display: none; }
 }
 
 /* ===== 移动端：右侧悬浮栏改为底部横条，不遮挡竖向内容 ===== */
