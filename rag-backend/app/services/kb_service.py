@@ -87,13 +87,36 @@ class KbService:
         doc = self.db.query(KbDocument).filter(KbDocument.id == doc_id).first()
         if not doc:
             raise BizError("文档不存在", http_status=404)
-        if req.tags is not None:
-            doc.tags = req.tags
-        if req.filename:
-            doc.filename = req.filename
-        doc.updated_at = datetime.now()
-        self.db.commit()
-        self.db.refresh(doc)
+
+        old_tags = str(doc.tags or "")
+        old_filename = str(doc.filename or "")
+        new_tags = str(req.tags) if req.tags is not None else old_tags
+        new_filename = str(req.filename) if req.filename else old_filename
+        metadata_changed = (
+            new_tags != (doc.tags or "") or new_filename != doc.filename
+        )
+
+        if metadata_changed:
+            # 先原地同步 ES 的 doc_name/tags（不改向量），成功后再提交 DB：
+            # 若 ES 不可达则抛错且不提交 DB，避免“DB 改了但检索仍是旧标签/旧文件名”。
+            try:
+                from app.rag.vector_store import get_vector_store
+                get_vector_store().update_metadata_by_doc_id(
+                    doc_id, filename=new_filename, tags=new_tags
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"同步 KB 检索元数据到 ES 失败 doc_id={doc_id}: {e}")
+                raise BizError(f"同步检索元数据失败，未保存修改: {e}", http_status=502) from e
+
+            if req.tags is not None:
+                doc.tags = new_tags
+            if req.filename:
+                doc.filename = new_filename
+            doc.updated_at = datetime.now()
+            self.db.commit()
+            self.db.refresh(doc)
+            # 统一清理 FAQ 缓存 + 全量文档缓存（连带共享版本失效 KB 查询缓存）+ L1/L2 LLM 缓存
+            self._clear_query_cache()
         return KbDocInfo.model_validate(doc).model_dump()
 
     # ---------- 上传 + 入库（向量化通过 rag 模块执行） ----------

@@ -22,6 +22,8 @@ def test_should_rerank_switch_off_always_reranks(monkeypatch):
 
 
 def test_kb_search_impl_skips_or_calls_rerank_by_gate(monkeypatch):
+    # 本用例验证同一 query 在门控特征变化时的分支，需关闭静态 KB 查询缓存避免第二次命中
+    monkeypatch.setattr(settings, "KB_QUERY_CACHE_ENABLED", False)
     doc = Document(page_content="星耀 X100 电池 5000mAh",
                    metadata={"doc_name": "x.md", "chunk_index": 0})
     called = []

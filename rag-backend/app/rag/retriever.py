@@ -29,20 +29,29 @@ _reranker_load_attempted = False
 # ES 时代 BM25 倒排由 ES 维护，不再需要全量重建缓存；但 kb_tool 的
 # kb_spec_compare / kb_specs_for_products 仍是「全库拉取 + Python 打分」
 # 模式，这里保留进程级缓存避免每次工具调用都全量 IO。
-#   - 按 doc 数量做失效校验，知识库增删后 count 变化即自动重建；
+#   - 按 doc 数量 + 共享 KB 版本号双重校验，知识库增删/同步或跨 worker 失效后自动重建；
 #   - 内容更新但 count 不变的场景（SPU 同步）由 invalidate_docs_cache() 显式置空。
 _docs_cache: Optional[List] = None
 _docs_cache_count: int = -1
+_docs_cache_version: Optional[int] = None
 _docs_lock = threading.Lock()
 
 
 def invalidate_docs_cache() -> None:
-    """置空全量文档缓存，下次查询时重建。知识库增删改文档后调用。"""
-    global _docs_cache, _docs_cache_count
+    """置空全量文档缓存并提升共享 KB 版本，下次查询时重建（多 worker 同步失效）。"""
+    global _docs_cache, _docs_cache_count, _docs_cache_version
     with _docs_lock:
         _docs_cache = None
         _docs_cache_count = -1
+        _docs_cache_version = None
     logger.info("[DocsCache] 全量文档缓存已失效，下次检索将重建")
+    # 同一批变更事件也要让静态 KB 查询结果缓存失效：否则同步/上传后
+    # 同 query 仍会命中旧工具结果（docs 缓存已清但上层结果缓存未清）。
+    try:
+        from app.rag.kb_query_cache import invalidate_kb_query_cache
+        invalidate_kb_query_cache("docs_invalidated")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[DocsCache] 失效 KB 查询缓存失败: {e}")
 
 
 def _matches_tag_filter(metadata: dict, tags_filter: List[str]) -> bool:
@@ -63,11 +72,13 @@ def _matches_tag_filter(metadata: dict, tags_filter: List[str]) -> bool:
 
 
 def _get_all_docs_cached() -> List:
-    """获取知识库全量 Document（进程级缓存）。count 变化时自动重建。"""
-    global _docs_cache, _docs_cache_count
+    """获取知识库全量 Document（进程级缓存）。count 或共享 KB 版本变化时自动重建。"""
+    global _docs_cache, _docs_cache_count, _docs_cache_version
     from langchain_core.documents import Document
 
+    from app.rag.kb_query_cache import get_kb_query_cache
     from app.rag.vector_store import get_vector_store
+    kb_version = get_kb_query_cache().version
     vs = get_vector_store()
     try:
         current_count = vs.count()
@@ -75,7 +86,8 @@ def _get_all_docs_cached() -> List:
         current_count = -1
 
     with _docs_lock:
-        if _docs_cache is not None and _docs_cache_count == current_count:
+        if (_docs_cache is not None and _docs_cache_count == current_count
+                and _docs_cache_version == kb_version):
             return _docs_cache
         try:
             es = get_es()
@@ -98,7 +110,8 @@ def _get_all_docs_cached() -> List:
             return _docs_cache if _docs_cache is not None else []
         _docs_cache = all_docs
         _docs_cache_count = current_count if current_count >= 0 else len(all_docs)
-        logger.info(f"[DocsCache] 全量文档缓存已重建: {len(all_docs)} 条")
+        _docs_cache_version = kb_version
+        logger.info(f"[DocsCache] 全量文档缓存已重建: {len(all_docs)} 条 (kb_version={kb_version})")
         return all_docs
 
 

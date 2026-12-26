@@ -43,26 +43,41 @@ async def list_users(
     return ok(AdminService(db).list_users(page, page_size, keyword))
 
 
-@router.get("/cache/stats", summary="LLM 缓存统计")
+@router.get("/cache/stats", summary="缓存统计")
 async def cache_stats(current_user: User = Depends(require_admin)):
-    """获取 LLM 三层缓存的命中率、延迟等统计指标。"""
+    """获取 LLM 缓存指标、KB 查询缓存指标（本进程 + 跨 worker 工具层口径）。"""
+    from app.agent.metrics import read_tool_cache_metrics
+    from app.rag.kb_query_cache import get_kb_query_cache_stats
     from app.rag.llm_cache import get_cache_metrics
-    return ok(get_cache_metrics())
+    metrics = get_cache_metrics()
+    metrics["kb_query_cache"] = get_kb_query_cache_stats()
+    # 独立工具层口径（Redis 按日聚合、跨 worker 汇总），不混入答案层 cache_source
+    metrics["tool_cache"] = read_tool_cache_metrics()
+    return ok(metrics)
 
 
-@router.post("/cache/clear", summary="清空 LLM 缓存")
+@router.post("/cache/clear", summary="清空缓存")
 async def cache_clear(
     body: dict = None, current_user: User = Depends(require_admin),
 ):
-    """清空 LLM 语义缓存（L2 ES 向量缓存）。
-    
-    可选参数: {"layer": "l2"|"all"}  默认 "l2"
-    L1 Redis 缓存自然过期（TTL），不清除。
+    """清空 LLM 缓存（L1 Redis 精确缓存 + L2 ES 语义缓存）及 KB / FAQ 查询缓存。
+
+    KB 查询缓存通过递增共享版本号失效（Redis 可用时对所有 worker 生效）；
+    FAQ 查询缓存为各 worker 进程内缓存（默认 TTL 300s），本次清当前进程。
     """
+    from app.rag.kb_query_cache import invalidate_kb_query_cache
     from app.rag.llm_cache import get_llm_cache
+    from app.rag.retriever import get_query_cache
     cache = get_llm_cache()
     count = await cache.invalidate_all()
-    return ok({"cleared": count, "message": f"已清空 {count} 条语义缓存"})
+    invalidate_kb_query_cache("admin_clear")
+    get_query_cache().clear()
+    return ok({
+        "cleared": count,
+        "kb_query_cache_cleared": True,
+        "faq_query_cache_cleared": True,
+        "message": f"已清空 {count} 条 LLM 缓存，并清空 KB 查询缓存与 FAQ 缓存",
+    })
 
 
 @router.post("/cache/invalidate", summary="按商品 ID 精准失效缓存")

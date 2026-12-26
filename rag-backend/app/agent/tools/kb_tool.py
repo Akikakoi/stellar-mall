@@ -7,6 +7,7 @@ from langchain_core.tools import tool
 from app.config import settings
 from app.core.logger import logger
 from app.rag.chains import _fix_garbled_tags
+from app.rag.kb_query_cache import get_kb_query_cache, normalize_kb_query
 from app.rag.retriever import (
     _get_all_docs_cached,
     _matches_tag_filter,
@@ -49,12 +50,31 @@ def _meta_product_name(meta: dict | None) -> str:
 
 def _kb_search_impl(query: str, top_k: int = 5, tags_filter: Optional[List[str]] = None,
                     use_rerank: bool = True) -> dict:
-    """知识库检索实现。
+    """知识库检索实现（入口走静态 KB 查询缓存，命中跳过检索与精排）。
 
     use_rerank=False 时跳过本地 BGE 精排，直接按 ES RRF 召回名次折算相对分。
     用于 MCP/IDE 这类 stdio 短进程场景：reranker 冷加载在 CPU 上约 5 分钟，
     而每次 IDE 会话都是新进程，付不起这个代价；ES 的 RRF 本身已融合语义与关键词。
     """
+    params = {
+        "query": normalize_kb_query(query),
+        "top_k": int(top_k),
+        "tags_filter": sorted(str(t) for t in tags_filter) if tags_filter else None,
+        "use_rerank": bool(use_rerank),
+    }
+    result = get_kb_query_cache().get_or_compute(
+        "kb_search",
+        params,
+        lambda: _kb_search_compute(query, top_k=top_k, tags_filter=tags_filter,
+                                    use_rerank=use_rerank),
+    )
+    if isinstance(result, dict):
+        result["query"] = query
+    return result
+
+
+def _kb_search_compute(query: str, top_k: int = 5, tags_filter: Optional[List[str]] = None,
+                       use_rerank: bool = True) -> dict:
     try:
         # 召回数取 max(精排数, 配置召回数)：top_k=20 的单产品属性查询若只召回
         # RETRIEVER_TOP_K=12 条，精排窗口反而大于召回窗口，候选不足
@@ -106,6 +126,24 @@ def kb_specs_for_products(query: str, product_names: List[str],
         spec_keywords: 打分关键词，如 ["充电", "快充", "电池"]
         per_product: 每个商品最多返回的 chunk 数，默认 3
     """
+    params = {
+        "query": normalize_kb_query(query),
+        "product_names": [str(n) for n in (product_names or [])],
+        "spec_keywords": sorted(str(k).lower() for k in (spec_keywords or [])),
+        "per_product": int(per_product),
+    }
+    result = get_kb_query_cache().get_or_compute(
+        "kb_specs_for_products",
+        params,
+        lambda: _kb_specs_for_products_compute(query, product_names, spec_keywords, per_product),
+    )
+    if isinstance(result, dict):
+        result["query"] = query
+    return result
+
+
+def _kb_specs_for_products_compute(query: str, product_names: List[str],
+                                   spec_keywords: List[str], per_product: int = 3) -> dict:
     try:
         # 复用 retriever 的进程级全量文档缓存（避免每次工具调用都 col.get() 全库）
         raw_docs = _get_all_docs_cached()
@@ -226,6 +264,24 @@ def kb_spec_compare(query: str, tags_filter: List[str], spec_keywords: List[str]
         spec_keywords: 规格关键词列表，如 ["充电", "快充", "W", "电池"]
         per_product: 每个产品最多返回的 chunk 数，默认 3
     """
+    params = {
+        "query": normalize_kb_query(query),
+        "tags_filter": sorted(str(t) for t in (tags_filter or [])),
+        "spec_keywords": sorted(str(k).lower() for k in (spec_keywords or [])),
+        "per_product": int(per_product),
+    }
+    result = get_kb_query_cache().get_or_compute(
+        "kb_spec_compare",
+        params,
+        lambda: _kb_spec_compare_compute(query, tags_filter, spec_keywords, per_product),
+    )
+    if isinstance(result, dict):
+        result["query"] = query
+    return result
+
+
+def _kb_spec_compare_compute(query: str, tags_filter: List[str], spec_keywords: List[str],
+                             per_product: int = 3) -> dict:
     try:
         # 1) 复用 retriever 的进程级全量文档缓存，Python 过滤 tags
         all_docs = _get_all_docs_cached()

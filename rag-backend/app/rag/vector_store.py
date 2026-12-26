@@ -182,6 +182,29 @@ class EsVectorStore:
         if deleted:
             logger.info(f"从 ES 删除 doc_id={doc_id} 共 {deleted} 条向量")
 
+    def update_metadata_by_doc_id(self, doc_id: int, *, filename: str, tags: str) -> int:
+        """原地更新某 KB 文档全部 chunk 的 doc_name / tags（不动正文与向量，无需重算 embedding）。
+
+        供 KbService.update_doc 同步 ES 检索元数据，使标签过滤 / 商品名归属立即生效。
+        发生版本冲突或脚本失败时抛异常，由调用方决定是否提交 DB。
+        """
+        es = get_es()
+        res = es.update_by_query(
+            index=KB_ES_INDEX,
+            query={"term": {"doc_id": str(doc_id)}},
+            script={
+                "lang": "painless",
+                "source": "ctx._source.doc_name = params.doc_name; ctx._source.tags = params.tags;",
+                "params": {"doc_name": filename, "tags": _split_tags(tags)},
+            },
+            refresh=True,
+        )
+        if res.get("failures") or res.get("timed_out"):
+            raise RuntimeError(f"ES update_by_query 未完整成功: failures={res.get('failures')} timed_out={res.get('timed_out')}")
+        updated = int(res.get("updated", 0))
+        logger.info(f"[ES] doc_id={doc_id} 元数据原地更新完成，影响 {updated} 条 chunk")
+        return updated
+
     def get_by_doc_id(self, doc_id: int) -> Dict[str, Any]:
         """拉取某文档的全部 chunk（list_chunks 预览用）。
 

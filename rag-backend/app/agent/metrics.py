@@ -86,6 +86,60 @@ def record_agent_run(
         logger.warning(f"[AgentMetric] Redis 计数失败: {e}")
 
 
+def record_tool_cache(tool: str, hit: bool) -> None:
+    """记录工具层缓存命中/未命中（与答案层 answer_cache_hit / cache_source 分开口径）。
+
+    存于当日 Redis hash `agent:metrics:YYYY-MM-DD` 的 `tool_cache:*` 字段，
+    Redis HINCRBY 天然跨 worker 聚合，供论文/报表单独统计工具层命中率。
+    """
+    try:
+        client = get_redis_sync()
+    except Exception:
+        client = None
+    if client is None:
+        return
+    try:
+        key = f"{_KEY_PREFIX}{_today()}"
+        kind = "hits" if hit else "misses"
+        pipe = client.pipeline()
+        pipe.hincrby(key, f"tool_cache:{kind}", 1)
+        pipe.hincrby(key, f"tool_cache:{tool}:{kind}", 1)
+        pipe.expire(key, _TTL_SECONDS)
+        pipe.execute()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[ToolCacheMetric] Redis 计数失败: {e}")
+
+
+def read_tool_cache_metrics(date: str | None = None) -> Dict[str, dict]:
+    """汇总工具层缓存命中率（跨 worker 聚合）：{"total": ..., "<tool>": ...}。
+
+    每项含 hits / misses / total / hit_ratio；Redis 不可用时返回 {}。
+    """
+    raw = read_metrics(date)
+    prefix = "tool_cache:"
+    groups: Dict[str, dict] = {}
+    for field, value in raw.items():
+        if not field.startswith(prefix):
+            continue
+        rest = field[len(prefix):]
+        if rest in ("hits", "misses"):
+            name, kind = "total", rest
+        elif ":" in rest:
+            tool, kind = rest.rsplit(":", 1)
+            if kind not in ("hits", "misses"):
+                continue
+            name = tool
+        else:
+            continue
+        entry = groups.setdefault(name, {"hits": 0, "misses": 0})
+        entry[kind] += int(value)
+    for entry in groups.values():
+        total = entry["hits"] + entry["misses"]
+        entry["total"] = total
+        entry["hit_ratio"] = round(entry["hits"] / total, 4) if total else 0.0
+    return groups
+
+
 def read_metrics(date: str | None = None) -> Dict[str, int]:
     """读取某日计数，供脚本/管理接口导出。"""
     client = get_redis_sync()

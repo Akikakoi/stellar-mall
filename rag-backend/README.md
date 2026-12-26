@@ -58,6 +58,8 @@
 | L3 | 模型调用   | 兜底，结果异步落库                          |
 另有 FAQ 进程内旁路缓存（仅 `product_consult` + `kb_search` 静态知识，KB 变更时清空）。所有缓存命中均在 Agent 指标中按 `cache_source` 记账。
 
+**静态 KB 查询结果缓存**（`app/rag/kb_query_cache.py`，开关 `KB_QUERY_CACHE_ENABLED`）：位于知识库工具执行前，按“工具名 + 归一化 query + 参数 + KB 版本”精确缓存 `kb_search` / `kb_spec_compare` / `kb_specs_for_products` 的成功结果，命中时跳过 embedding、ES 检索、精排与全库打分；只缓存知识库静态文档结果，不涉及价格/库存/订单等实时工具。知识库写入（`sync_spu` / `sync_doc`、上传/删除/重索引、文档元数据更新）与 `/admin/cache/clear` 统一失效；缓存条目为进程内 LRU + TTL（默认 512 条 / 1800 秒），**版本号存于 Redis（`kb:query_cache:version`）实现多 worker 共享失效**（全量文档缓存 `_docs_cache` 同样按共享版本校验；Redis 不可用时降级进程内版本号）。指标分三层口径：`/admin/cache/stats` 的 `kb_query_cache` 为当前 worker 进程内统计，`tool_cache` 为 Redis 按日跨 worker 聚合的工具层命中率（同时写入 `agent:metrics:YYYY-MM-DD` 的 `tool_cache:*` 字段，可用 `scripts/agent_metrics.py` 导出），均与答案层 `answer_cache_hit` / `cache_source` 分开。修改文档标签/文件名（`KbService.update_doc`）会原地同步 ES `doc_name/tags`（无需重算 embedding）并全量清理 FAQ/docs/LLM/KB 查询缓存，检索立即生效。
+
 配套优化：**布隆过滤**快速判负、**Single-flight** 防缓存击穿、缓存写入走**后台线程池异步落库**不阻塞主链路、意图识别感知多轮上下文（短回答带语境时不走缓存）。详细设计见 [`docs/llm-cache-design.md`](docs/llm-cache-design.md)。
 
 ### 其他

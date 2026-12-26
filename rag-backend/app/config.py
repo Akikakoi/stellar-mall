@@ -178,6 +178,13 @@ class Settings(BaseSettings):
     QUERY_CACHE_SIM_THRESHOLD: float = 0.92
     QUERY_CACHE_TTL_SECONDS: int = 300  # FAQ 查询缓存默认 5 分钟过期
 
+    # 静态知识库查询结果缓存（kb_search / kb_spec_compare / kb_specs_for_products）
+    # 位于 KB 工具执行前：精确键命中直接跳过 embedding + ES 检索 + 精排；
+    # 只缓存 KB 静态文档结果，知识库变更时由 invalidate_kb_query_cache 清空。
+    KB_QUERY_CACHE_ENABLED: bool = True
+    KB_QUERY_CACHE_MAXSIZE: int = 512
+    KB_QUERY_CACHE_TTL_SECONDS: int = 1800
+
     # ============ LLM 缓存（新三层缓存架构） ============
     # 总开关
     LLM_CACHE_ENABLED: bool = True

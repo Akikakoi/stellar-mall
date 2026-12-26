@@ -1,4 +1,4 @@
-"""导出 Agent 意图/执行计数（默认最近 7 天）。
+"""导出 Agent 意图/执行计数（默认最近 7 天，含独立工具层缓存 `tool_cache:*` 字段）。
 
 用法：
     python scripts/agent_metrics.py --days 7

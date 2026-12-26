@@ -602,8 +602,8 @@ LLM_CACHE_ENABLED: bool = True                # 总开关
 在 `api/admin.py` 新增缓存管理接口（需 ADMIN 角色）：
 
 ```
-GET  /api/admin/cache/stats          → 缓存统计（命中率、大小、节省成本）
-POST /api/admin/cache/clear          → 清空指定层缓存
+GET  /api/admin/cache/stats          → 缓存统计（LLM 缓存 + kb_query_cache 本进程指标 + tool_cache 跨 worker 工具层命中率）
+POST /api/admin/cache/clear          → 清空 L1+L2 LLM 缓存、KB 查询缓存（共享版本递增）与当前进程 FAQ 缓存
 POST /api/admin/cache/invalidate     → 按 product_ids 精准失效
 ```
 
