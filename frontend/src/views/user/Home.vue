@@ -4,20 +4,17 @@
     <section ref="heroRef" class="hero" :class="{ 'hero-idle': heroIdle, 'is-spotlight': activePlanetIdx !== null }">
       <!-- 闭环星环舞台：商品沿 3 条扭转闭合轨道贴线飞行 -->
       <div ref="galaxyStageRef" class="galaxy-stage">
-        <svg class="silk-svg silk-back-svg" :viewBox="`0 0 ${stageSize.w} ${stageSize.h}`" aria-hidden="true">
-          <g>
-            <path
-              v-for="loop in orbitLoops"
-              :key="loop.key"
-              :ref="(el) => setMotionPathEl(el, loop.trackIndex)"
-              :d="loop.d"
-              fill="none"
-              class="orbit-loop-path"
-            />
-          </g>
+        <svg class="silk-svg orbits-svg" :viewBox="`0 0 ${stageSize.w} ${stageSize.h}`" aria-hidden="true">
+          <polyline
+            v-for="(pts, ti) in orbitPolylines"
+            :key="ti"
+            :points="pts"
+            fill="none"
+            class="orbit-loop-path"
+          />
         </svg>
 
-        <!-- 商品展品：上半圈绕到中心标题后，下半圈从标题前方掠过 -->
+        <!-- 商品展品：沿斜铺 3D 轨道公转，近大远小 -->
         <div
           v-for="(item, i) in planetItems"
           :key="item.slotKey"
@@ -66,10 +63,10 @@
         <p class="sun-eyebrow">STELLAR MALL</p>
         <h1 class="sun-title">星耀商城</h1>
         <p class="sun-subtitle">把星河，装入购物车</p>
-        <div class="sun-actions">
-          <el-button type="primary" size="large" class="hero-cta" @click="goShop">进店逛逛</el-button>
-          <button type="button" class="hero-secondary" @click="scrollToContent">浏览分类精选</button>
-        </div>
+      </div>
+      <div class="hero-cta-dock">
+        <el-button type="primary" size="large" class="hero-cta" @click="goShop">进店逛逛</el-button>
+        <button type="button" class="hero-secondary" @click="scrollToContent">浏览分类精选</button>
       </div>
     </section>
 
@@ -420,55 +417,82 @@ function onCatalogTabsKeydown(e: KeyboardEvent) {
   })
 }
 
-// ========== 月球迷航橱窗：样条流丝 + 闭合扭转轨道贴线飞行 ==========
-type Pt = { x: number; y: number }
+// ========== 斜铺大弧线 3D 透视环绕（方案②：纯轨道运动，无排斥位移） ==========
+type Vec3 = [number, number, number]
+interface ProjectedPt { x: number; y: number; scale: number; depth: number }
+interface PurePose { x: number; y: number; scale: number; opacity: number; z: number }
 
-interface LoopSpec {
-  key: string
-  trackIndex: number
-  d: string
-  rx: number
-  ry: number
-  periodSec: number
-}
+const MAX_PLANETS = 8
+// 4 条轨道每条 2 件商品
+const SLOT_TRACK = [0, 1, 2, 3, 0, 1, 2, 3]
+const BASE_RADII = [165, 255, 355, 465]
+const TRACK_INC_DEG = [-2.5, -0.8, 0.8, 2.5]
+// 同周期锁相：四轨角速度一致，相对相位永不漂移；配合寻优初相使明显重叠（≥15%面积）稳定在约 6.5%
+const PERIOD_SEC = [40, 40, 40, 40]
+const trackScales = [1, 1, 1, 1]
 
 const planetItems = computed(() => {
-  return orbitSlots.value.slice(0, 7).map((p: any, i: number) => ({
+  return Array.from({ length: MAX_PLANETS }, (_, i: number) => ({
     key: `planet-slot-${i}`,
     slotKey: `planet-slot-${i}`,
-    p,
+    p: orbitSlots.value[i] ?? null,
   }))
 })
 
 const galaxyStageRef = ref<HTMLElement | null>(null)
-const stageSize = reactive({ w: 1440, h: 800 })
+const stageSize = reactive({ w: 1440, h: 840 })
 const isMobileStage = ref(false)
-const moonLayout = reactive({ x: 720, y: 380 })
-const orbitLoops = ref<LoopSpec[]>([])
+const moonLayout = reactive({ x: 720, y: 378 })
+const orbitPolylines = ref<string[]>([])
 
-// Catmull-Rom 样条转三次贝塞尔路径：平滑无折角，形成自然扭转的流丝
-function catmullRom(points: Pt[], closed = false): string {
-  const n = points.length
-  if (n < 2) return ''
-  const at = (i: number): Pt => {
-    if (closed) return points[((i % n) + n) % n]!
-    return points[Math.max(0, Math.min(n - 1, i))]!
+let sceneUnit = 1
+let projectFn: (x: number, y: number, z: number) => ProjectedPt = () => ({ x: 0, y: 0, scale: 1, depth: 1000 })
+
+function makeProjector(
+  originX: number, originY: number,
+  cx: number, cy: number, cz: number,
+  tx: number, ty: number, tz: number,
+  focal: number, rollRad: number
+) {
+  let F: Vec3 = [tx - cx, ty - cy, tz - cz]
+  const fl = Math.hypot(F[0], F[1], F[2]) || 1
+  F = [F[0] / fl, F[1] / fl, F[2] / fl]
+  let R: Vec3 = [-F[2], 0, F[0]]
+  const rl = Math.hypot(R[0], R[1], R[2]) || 1
+  R = [R[0] / rl, R[1] / rl, R[2] / rl]
+  const U: Vec3 = [
+    R[1] * F[2] - R[2] * F[1],
+    R[2] * F[0] - R[0] * F[2],
+    R[0] * F[1] - R[1] * F[0],
+  ]
+  const cr = Math.cos(rollRad), sr = Math.sin(rollRad)
+  const Rr: Vec3 = R.map((v, i) => v * cr + U[i]! * sr) as Vec3
+  const Ur: Vec3 = U.map((v, i) => v * cr - R[i]! * sr) as Vec3
+  return (x: number, y: number, z: number): ProjectedPt => {
+    const dx = x - cx, dy = y - cy, dz = z - cz
+    const depth = Math.max(60, dx * F[0] + dy * F[1] + dz * F[2])
+    const px = dx * Rr[0] + dy * Rr[1] + dz * Rr[2]
+    const py = dx * Ur[0] + dy * Ur[1] + dz * Ur[2]
+    const scale = focal / depth
+    return { x: originX + px * scale, y: originY - py * scale, scale, depth }
   }
-  let d = `M ${at(0).x.toFixed(1)} ${at(0).y.toFixed(1)}`
-  const segments = closed ? n : n - 1
-  for (let i = 0; i < segments; i++) {
-    const p0 = at(i - 1)
-    const p1 = at(i)
-    const p2 = at(i + 1)
-    const p3 = at(i + 2)
-    const c1x = p1.x + (p2.x - p0.x) / 6
-    const c1y = p1.y + (p2.y - p0.y) / 6
-    const c2x = p2.x - (p3.x - p1.x) / 6
-    const c2y = p2.y - (p3.y - p1.y) / 6
-    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
-  }
-  if (closed) d += ' Z'
-  return d
+}
+
+function nearFactorOf(perspScale: number): number {
+  const outerR = BASE_RADII[BASE_RADII.length - 1]!
+  const pFar = projectFn(0, 0, -outerR * sceneUnit).scale
+  const pNear = projectFn(0, 0, outerR * sceneUnit).scale
+  return Math.max(0, Math.min(1, (perspScale - pFar) / Math.max(1e-4, pNear - pFar)))
+}
+
+function orbitScreenPoint(trackIdx: number, u: number): ProjectedPt {
+  const ti = trackIdx
+  const r = BASE_RADII[ti]! * sceneUnit * trackScales[ti]!
+  const inc = (TRACK_INC_DEG[ti]! * Math.PI) / 180
+  const a = u * Math.PI * 2
+  const x0 = r * Math.cos(a)
+  const z0 = r * Math.sin(a)
+  return projectFn(x0, z0 * Math.sin(inc), z0 * Math.cos(inc))
 }
 
 function buildScene() {
@@ -481,113 +505,57 @@ function buildScene() {
   const mobile = w < 960
   isMobileStage.value = mobile
 
-  // 轨道与中心标题都以页面正中为圆心；手机端标题在上方、轨道在下方舞台居中
-  const mx = w * 0.5
-  const my = h * 0.5
-  moonLayout.x = mx
-  moonLayout.y = my
+  const cxScreen = w * 0.5
+  const cyScreen = mobile ? h * 0.5 : h * 0.44
+  const unit = mobile ? Math.min(w / 440, h / 330) : Math.min(w / 1200, (h - 60) / 520)
+  sceneUnit = Math.max(0.62, Math.min(1.5, unit))
 
-  // 3 条闭合扭转椭圆轨道：内/中/外倾角各异（-17° / 15° / -6°），周期内快外慢。
-  // 每条轨道配两条紧邻细闭环（companionA/B），frontArcs 为各环的前半环弧线，全部严格沿闭合椭圆生成。
-  // 中心要放下标题+按钮组，内轨半径整体放大到能稳稳包住中心文字块，外轨不越出首屏
-  const loopRadii = mobile
-    ? [
-        { rx: 86, ry: 60, tilt: -12, periodSec: 20 },
-        { rx: 128, ry: 88, tilt: 9, periodSec: 34 },
-        { rx: 168, ry: 114, tilt: -5, periodSec: 56 },
-      ]
-    : [
-        // 轨道间距拉开（纵向间距 ~80px、横向间距 ~120–135px），减少拥挤感
-        { rx: 350, ry: 228, tilt: -6, periodSec: 22 },
-        { rx: 476, ry: 306, tilt: 8, periodSec: 36 },
-        { rx: 602, ry: 362, tilt: -3, periodSec: 58 },
-      ]
-  const baseOuterRx = loopRadii[2]!.rx
-  const baseOuterRy = loopRadii[2]!.ry
-  // 外轨纵向最大投影约含倾角贡献，预留卡片半高安全边距，保证不裁切
-  const s = mobile
-    ? Math.min(1, (w / 2 - 38) / baseOuterRx, (h / 2 - 46) / baseOuterRy)
-    : Math.max(0.55, Math.min(1.04, (w / 2 - 86) / baseOuterRx, (my - 68) / baseOuterRy, (h - my - 68) / baseOuterRy))
+  const D = 1080 * sceneUnit
+  const el = (mobile ? 19 : 16) * Math.PI / 180
+  const roll = (mobile ? -10 : -17) * Math.PI / 180
+  const focal = 1020 * sceneUnit
+  projectFn = makeProjector(cxScreen, cyScreen, 0, D * Math.sin(el), D * Math.cos(el), 0, 0, 0, focal, roll)
 
-  const pointAt = (rx: number, ry: number, rad: number, a: number): Pt => {
-    const lx = rx * Math.cos(a)
-    const ly = ry * Math.sin(a)
-    return { x: mx + lx * Math.cos(rad) - ly * Math.sin(rad), y: my + lx * Math.sin(rad) + ly * Math.cos(rad) }
-  }
+  const originProj = projectFn(0, 0, 0)
+  moonLayout.x = originProj.x
+  moonLayout.y = originProj.y
 
-  const loops: LoopSpec[] = loopRadii.map((sp, idx) => {
-    const rad = (sp.tilt * Math.PI) / 180
-    // 每条轨道一根完整闭合路径（24 点 Catmull-Rom + Z），只画一次，运动也直接用它取点
-    const pts: Pt[] = []
-    for (let k = 0; k < 24; k++) pts.push(pointAt(sp.rx * s, sp.ry * s, rad, (k / 24) * Math.PI * 2))
-    return {
-      key: `loop-${idx}`,
-      trackIndex: idx,
-      d: catmullRom(pts, true),
-      rx: sp.rx * s,
-      ry: sp.ry * s,
-      periodSec: sp.periodSec,
+  // 每轨一根 160 段闭合折线（首尾点完全一致）
+  orbitPolylines.value = [0, 1, 2, 3].map((ti) => {
+    const pts: string[] = []
+    for (let k = 0; k <= 160; k++) {
+      const p = orbitScreenPoint(ti, k / 160)
+      pts.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     }
+    return pts.join(' ')
   })
-  orbitLoops.value = loops
-  nextTick(() => cachePathLengths())
 
-  nextTick(() => {
-    cachePathLengths()
-    if (reducedMotion) renderStaticPositions()
-  })
+  writeAllNodesImmediate()
 }
 
-// 直接引用页面上这 3 根唯一闭合轨道 <path>，运动与视觉共用同一条路径，绝无重画
-const loopPathEls: Array<SVGPathElement | null> = [null, null, null]
-const loopPathLengths = [1, 1, 1]
-function setMotionPathEl(el: Element | any, i: number) {
-  loopPathEls[i] = el instanceof SVGPathElement ? el : null
-  if (el instanceof SVGPathElement) loopPathLengths[i] = el.getTotalLength() || 1
-}
-function cachePathLengths() {
-  loopPathEls.forEach((p, i) => {
-    if (p) loopPathLengths[i] = p.getTotalLength() || 1
-  })
-}
-
-// 运动状态：rAF 主时钟积分弧长进度 u（0..1），速度指数平滑趋近
-const SLOT_TRACK = [0, 1, 1, 2, 2, 2, 2]
-const INITIAL_U = [0.16, 0.06, 0.56, 0.03, 0.27, 0.53, 0.78]
+const INITIAL_U = [0.36292, 0.84625, 0.48401, 0.22702, 0.6537, 0.98731, 0.1201, 0.60897]
 let uPhase: number[] = [...INITIAL_U]
 let speedFactor = 1
 let globalHoverMix = 0
-const hoverMix = [0, 0, 0, 0, 0, 0, 0]
+const hoverMix = Array(MAX_PLANETS).fill(0)
 let rafId: number | null = null
 let lastFrameTime = 0
 let stageObserver: ResizeObserver | null = null
-const planetNodes: (HTMLElement | null)[] = Array(7).fill(null)
+const planetNodes: (HTMLElement | null)[] = Array(MAX_PLANETS).fill(null)
 let reducedMotion = false
 let motionQuery: MediaQueryList | null = null
 
-function poseAt(u: number, trackIdx: number): { x: number; y: number } {
-  const path = loopPathEls[trackIdx]
-  if (!path) return { x: moonLayout.x, y: moonLayout.y }
-  const len = loopPathLengths[trackIdx] || 1
-  const pt = path.getPointAtLength(((u % 1) + 1) % 1 * len)
-  return { x: pt.x, y: pt.y }
-}
-
-const smoothPos: Array<{ x: number; y: number; scale: number; opacity: number } | null> = Array(7).fill(null)
+const activePlanetIdx = ref<number | null>(null)
 
 function setPlanetNode(el: Element | any, i: number) {
-  planetNodes[i] = el instanceof HTMLElement ? el : null
-  // ref 挂载同帧同步写入坐标，防止新插入节点在 (0,0) 画出一帧再跳回轨道
-  if (planetNodes[i] && !reducedMotion) writeNodeImmediate(i)
+  const nextEl = el instanceof HTMLElement ? el : null
+  const isNew = nextEl !== planetNodes[i]
+  planetNodes[i] = nextEl
+  if (isNew && nextEl && orbitPolylines.value.length > 0) writeAllNodesImmediate()
 }
 
-const activePlanetIdx = ref<number | null>(null)
-function onPlanetEnter(i: number, _p: any) {
-  activePlanetIdx.value = i
-}
-function onPlanetLeave(i: number) {
-  if (activePlanetIdx.value === i) activePlanetIdx.value = null
-}
+function onPlanetEnter(i: number, _p: any) { activePlanetIdx.value = i }
+function onPlanetLeave(i: number) { if (activePlanetIdx.value === i) activePlanetIdx.value = null }
 
 function applyNodePose(i: number, x: number, y: number, scale: number, opacity: number, z: number) {
   const el = planetNodes[i]
@@ -596,71 +564,39 @@ function applyNodePose(i: number, x: number, y: number, scale: number, opacity: 
   el.style.opacity = opacity.toFixed(3)
   el.style.zIndex = String(z)
 
-  // 展签沿相对中心标题的主方向径向朝外弹出，远离标题块
   const dx = x - moonLayout.x
   const dy = y - moonLayout.y
   const tip = Math.abs(dx) / 165 > Math.abs(dy) / 105 ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'top' : 'bottom')
   if (el.dataset.tipPos !== tip) el.dataset.tipPos = tip
 }
 
-interface RawPose { x: number; y: number; scale: number; opacity: number; z: number }
-
-// 先按当前 uPhase 算各轨道原始目标点与深度，再做柔和的间距偏移（连续函数）
-function computeRawTargets(): RawPose[] {
-  const out: RawPose[] = []
-  for (let i = 0; i < 7; i++) {
+// 纯轨道姿态：坐标严格等于所属轨道投影点（无任何排斥/避字偏移，不会串轨也不会抖）
+function computePurePoses(): PurePose[] {
+  const out: PurePose[] = []
+  for (let i = 0; i < MAX_PLANETS; i++) {
     const ti = SLOT_TRACK[i] ?? 2
-    const loop = orbitLoops.value[ti] || { ry: 160 }
-    const p = poseAt(uPhase[i] ?? 0, ti)
-    const relY = Math.max(-1, Math.min(1, (p.y - moonLayout.y) / (loop.ry || 160)))
-    const depth = (relY + 1) / 2
-    const scale = 0.6 + 0.48 * depth
-    const opacity = 0.46 + 0.54 * depth
-    const z = relY < 0 ? 8 + Math.round(depth * 8) : 30 + Math.round(depth * 8)
+    const p = orbitScreenPoint(ti, uPhase[i] ?? 0)
+    const nf = nearFactorOf(p.scale)
+    const hm = hoverMix[i] ?? 0
+    const scale = 0.64 + 0.48 * nf + hm * 0.16
+    const opacity = Math.min(1, (0.56 + 0.44 * nf) * (1 - 0.42 * globalHoverMix) + hm * 0.42)
+    // 商品之间按透视远近排层；全部低于中心标题与底部按钮层（z-index: 80），文字始终完整清晰
+    const z = activePlanetIdx.value === i ? 70 : 10 + Math.round(nf * 50)
     out.push({ x: p.x, y: p.y, scale, opacity, z })
-  }
-
-  // 两轮柔和排斥偏移（相对于原始点的偏移量连续，无阈值跳变）
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < 7; i++) {
-      for (let j = i + 1; j < 7; j++) {
-        const a = out[i]!
-        const b = out[j]!
-        const dx = b.x - a.x
-        const dy = b.y - a.y
-        const d = Math.hypot(dx, dy)
-        const minDist = 146
-        if (d < minDist) {
-          const ux = d > 0.5 ? dx / d : Math.cos(i * 2.1 + j)
-          const uy = d > 0.5 ? dy / d : Math.sin(i * 2.1 + j)
-          const push = (minDist - d) * 0.28
-          a.x -= ux * push
-          a.y -= uy * push
-          b.x += ux * push
-          b.y += uy * push
-        }
-      }
-    }
   }
   return out
 }
 
-function writeNodeImmediate(i: number) {
-  const targets = computeRawTargets()
-  const t = targets[i]
-  const el = planetNodes[i]
-  if (!t || !el) return
-  const isMob = isMobileStage.value
-  const hw = (isMob ? 28 : 48) * t.scale
-  const hh = (isMob ? 32 : 54) * t.scale
-  const x = Math.min(stageSize.w - hw - 4, Math.max(hw + 4, t.x))
-  const y = Math.min(stageSize.h - hh - 4, Math.max(hh + 4, t.y))
-  smoothPos[i] = { x, y, scale: t.scale, opacity: t.opacity }
-  applyNodePose(i, x, y, t.scale, t.opacity, t.z)
+function writeAllNodesImmediate() {
+  const poses = computePurePoses()
+  for (let i = 0; i < MAX_PLANETS; i++) {
+    const ps = poses[i]!
+    applyNodePose(i, ps.x, ps.y, ps.scale, ps.opacity, ps.z)
+  }
 }
 
 function renderStaticPositions() {
-  for (let i = 0; i < 7; i++) writeNodeImmediate(i)
+  writeAllNodesImmediate()
 }
 
 function tick(now: number) {
@@ -673,36 +609,12 @@ function tick(now: number) {
   if (targetSpeed === 0 && speedFactor < 0.002) speedFactor = 0
   globalHoverMix += ((activePlanetIdx.value !== null ? 1 : 0) - globalHoverMix) * (1 - Math.exp(-dt * 8))
 
-  for (let i = 0; i < 7; i++) {
-    const ti = SLOT_TRACK[i] ?? 2
-    const loop = orbitLoops.value[ti]
-    if (!loop) continue
-    uPhase[i] = ((uPhase[i] ?? 0) + (dt * speedFactor) / loop.periodSec) % 1
+  for (let i = 0; i < MAX_PLANETS; i++) {
+    uPhase[i] = ((uPhase[i] ?? 0) + (dt * speedFactor) / PERIOD_SEC[SLOT_TRACK[i] ?? 2]!) % 1
     hoverMix[i] = (hoverMix[i] ?? 0) + ((activePlanetIdx.value === i ? 1 : 0) - (hoverMix[i] ?? 0)) * (1 - Math.exp(-dt * 12))
   }
 
-  const targets = computeRawTargets()
-  // 对位置与缩放做指数阻尼平滑（时间常数约 45ms）：吸收软排斥/避碰产生的任何细小折点，杜绝瞬跳
-  const alpha = 1 - Math.exp(-dt * 34)
-  const isMob = isMobileStage.value
-  for (let i = 0; i < 7; i++) {
-    const t = targets[i]!
-    const hw = (isMob ? 28 : 48) * t.scale
-    const hh = (isMob ? 32 : 54) * t.scale
-    const tx = Math.min(stageSize.w - hw - 4, Math.max(hw + 4, t.x))
-    const ty = Math.min(stageSize.h - hh - 4, Math.max(hh + 4, t.y))
-    const prev = smoothPos[i]
-    const cur = prev
-      ? {
-          x: prev.x + (tx - prev.x) * alpha,
-          y: prev.y + (ty - prev.y) * alpha,
-          scale: prev.scale + (t.scale - prev.scale) * alpha,
-          opacity: prev.opacity + (t.opacity - prev.opacity) * alpha,
-        }
-      : { x: tx, y: ty, scale: t.scale, opacity: t.opacity }
-    smoothPos[i] = cur
-    applyNodePose(i, cur.x, cur.y, cur.scale, cur.opacity, t.z)
-  }
+  writeAllNodesImmediate()
   if (!reducedMotion) rafId = requestAnimationFrame(tick)
 }
 
@@ -713,32 +625,15 @@ function stopLoop() {
 function startLoop() {
   stopLoop()
   lastFrameTime = 0
-  if (reducedMotion) {
-    renderStaticPositions()
-    return
-  }
+  if (reducedMotion) { renderStaticPositions(); return }
   if (!heroIdle.value) rafId = requestAnimationFrame(tick)
 }
 
-watch(heroIdle, (idle) => {
-  if (idle) stopLoop()
-  else startLoop()
-})
-watch(planetItems, () => {
-  nextTick(() => {
-    // 新商品内容写入已复用的 DOM 节点后，立即对齐一次平滑位置缓存，不闪旧坐标
-    for (let i = 0; i < 7; i++) writeNodeImmediate(i)
-  })
-})
+watch(heroIdle, (idle) => { if (idle) stopLoop(); else startLoop() })
+watch(planetItems, () => { nextTick(() => writeAllNodesImmediate()) })
 
-function onMotionChange(e: MediaQueryListEvent) {
-  reducedMotion = e.matches
-  startLoop()
-}
-
-function onResize() {
-  buildScene()
-}
+function onMotionChange(e: MediaQueryListEvent) { reducedMotion = e.matches; startLoop() }
+function onResize() { buildScene() }
 
 function formatPrice(v: any): string {
   return Number(v || 0).toFixed(2)
@@ -764,7 +659,6 @@ onMounted(() => {
   buildScene()
   void nextTick(() => {
     buildScene()
-    cachePathLengths()
     startLoop()
   })
   if (typeof ResizeObserver !== 'undefined' && galaxyStageRef.value) {
@@ -772,6 +666,7 @@ onMounted(() => {
     stageObserver.observe(galaxyStageRef.value)
   }
   window.addEventListener('resize', onResize)
+  document.fonts?.ready.then(() => { if (galaxyStageRef.value) buildScene() }).catch(() => {})
   void loadOrbitProducts()
   void Promise.all([loadCategory(), loadModules()]).finally(() => {
     if (activeShowcaseId.value == null && showcaseModules.value.length > 0) {
@@ -813,8 +708,8 @@ html.theme-dark .home-page {
 /* ================= 首屏：月球迷航 · 成束流丝橱窗 ================= */
 .hero {
   position: relative;
-  min-height: max(780px, calc(100vh - 64px));
-  min-height: max(780px, calc(100dvh - 64px));
+  min-height: max(860px, calc(100vh - 64px));
+  min-height: max(860px, calc(100dvh - 64px));
   overflow: hidden;
 }
 
@@ -822,9 +717,9 @@ html.theme-dark .home-page {
 .hero-sun {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 45%;
   transform: translate(-50%, -50%);
-  z-index: 20;
+  z-index: 80;
   width: 270px;
   display: flex;
   flex-direction: column;
@@ -855,7 +750,8 @@ html.theme-dark .sun-eyebrow { color: rgba(198, 214, 240, 0.76); }
   color: var(--text-primary);
   white-space: nowrap;
 }
-html.theme-dark .sun-title { color: #f7f9fc; }
+html.theme-dark .sun-title { color: #f7f9fc; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55); }
+html:not(.theme-dark) .sun-title { text-shadow: 0 2px 16px rgba(255, 255, 255, 0.85); }
 .sun-subtitle {
   margin: 0 0 13px;
   font-size: 15px;
@@ -864,8 +760,21 @@ html.theme-dark .sun-title { color: #f7f9fc; }
   text-indent: 0.16em;
   color: #4a5464;
 }
-html.theme-dark .sun-subtitle { color: rgba(228, 236, 248, 0.86); }
-.sun-actions { display: flex; align-items: center; justify-content: center; gap: 10px; }
+html.theme-dark .sun-subtitle { color: rgba(228, 236, 248, 0.88); text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); }
+html:not(.theme-dark) .sun-subtitle { text-shadow: 0 2px 12px rgba(255, 255, 255, 0.85); }
+/* 底部行动坞：独立于低扁星系盘下方 */
+.hero-cta-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 30px;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  white-space: nowrap;
+}
 .hero-cta.el-button {
   height: 44px;
   padding: 0 22px;
@@ -910,16 +819,14 @@ html.theme-dark .sun-subtitle { color: rgba(228, 236, 248, 0.86); }
   height: 100%;
   overflow: visible;
 }
-.silk-back-svg { z-index: 5; }
-.silk-front-svg { z-index: 22; }
-
-/* 单条完整闭环轨道：每轨一根闭合路径，单一颜色与线宽，背景均匀无色差 */
-.galaxy-stage { --orbit-line-stroke: rgba(42, 62, 92, 0.38); }
-html.theme-dark .galaxy-stage { --orbit-line-stroke: rgba(214, 229, 255, 0.62); }
+.orbits-svg { z-index: 5; }
+.galaxy-stage { --orbit-line-stroke: rgba(45, 68, 105, 0.3); }
+html.theme-dark .galaxy-stage { --orbit-line-stroke: rgba(214, 229, 255, 0.46); }
 .orbit-loop-path {
   fill: none;
   stroke: var(--orbit-line-stroke);
   stroke-width: 1.2;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
@@ -940,10 +847,10 @@ html.theme-dark .galaxy-stage { --orbit-line-stroke: rgba(214, 229, 255, 0.62); 
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 96px;
-  height: 108px;
-  padding: 10px;
-  border-radius: 20px;
+  width: 84px;
+  height: 96px;
+  padding: 9px;
+  border-radius: 18px;
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow:
@@ -1276,8 +1183,8 @@ html.theme-dark .catalog-tab.active {
   .sun-title { font-size: 46px; }
   .hero-sun { width: 246px; }
   .sun-subtitle { font-size: 14px; margin-bottom: 14px; }
-  .hero-cta.el-button { height: 42px; padding: 0 18px; font-size: 13px; }
-  .hero-secondary { height: 42px; padding: 0 13px; font-size: 12px; }
+  .hero-cta.el-button { height: 44px; padding: 0 22px; font-size: 14px; }
+  .hero-secondary { height: 44px; padding: 0 16px; font-size: 13px; }
 }
 @media (max-width: 1080px) {
   .showcase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
@@ -1299,6 +1206,14 @@ html.theme-dark .catalog-tab.active {
     transform: none;
     order: 1;
     width: 100%;
+  }
+  .hero-cta-dock {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    order: 3;
+    margin-top: 18px;
   }
   .sun-title { font-size: 42px; }
   .sun-subtitle { font-size: 14px; }

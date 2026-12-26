@@ -12,8 +12,8 @@ import { loadOrbitRecent, rememberOrbitRecent } from '@/utils/orbitRecent'
 const ORBIT_CACHE_TTL = 60 * 1000
 let orbitCache: { products: any[]; at: number } | null = null
 
-/** 太阳系橱窗行星总数：内轨 1 + 中轨 2 + 外轨 4 = 7 颗 */
-const ORBIT_DISPLAY_COUNT = 7
+/** 星系橱窗环绕商品总数：4 条轨道各 2 件，共 8 件 */
+const ORBIT_DISPLAY_COUNT = 8
 
 export function useHomeHero(fallbackProducts: () => any[]) {
   const subtitleText = ref('')
