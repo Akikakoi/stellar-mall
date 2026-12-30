@@ -15,10 +15,10 @@ test.describe('核心下单流程', () => {
     await page.goto('/user/login')
 
     // 填写登录表单
-    await page.fill('input[type="email"], input[placeholder*="邮箱"], input[placeholder*="email"]', 'test@stellar.com')
+    await page.fill('#login-email, input[type="email"], input[placeholder*="邮箱"], input[placeholder*="email"]', 'test@stellar.com')
     await page.fill('input[type="password"]', '123456')
 
-    await page.click('button:has-text("登录"), button:has-text("登 录")')
+    await page.click('.login-form button[type="submit"]')
 
     // 登录后应跳转到首页或商城（正则/谓词都作用在完整 URL 上，不能用 ^\/ 这种相对写法）
     await page.waitForURL((url) => url.pathname === '/' || url.pathname.startsWith('/user/'), { timeout: 10000 })

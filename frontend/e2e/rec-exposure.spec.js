@@ -104,7 +104,7 @@ test.describe('首页商品曝光', () => {
     ])
 
     await page.goto('/')
-    await page.waitForSelector('.cat-section', { timeout: 15000 })
+    await page.waitForSelector('.showcase-catalog', { timeout: 15000 })
 
     // 首屏是 hero 区，模块在折叠线以下：不滚动时不应产生任何模块曝光
     await page.waitForTimeout(6500)
