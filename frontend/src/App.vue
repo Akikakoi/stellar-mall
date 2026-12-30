@@ -45,10 +45,10 @@ async function applySiteBg() {
     // 根节点标记当前是否纯白背景：让首屏旋转卡片等白底元素收起投影，避免和背景拉出分界
     document.documentElement.classList.toggle('site-bg-white', url === WHITE_BG)
     if (url === WHITE_BG) {
-      // 纯白背景：无图、无压暗层、底色纯白（贴近浏览器默认白）
+      // 纯白背景：浅色下无图、无压暗层、底色纯白；--page-bg-base 不再内联写死，改由 CSS 限定浅色生效，避免深色模式发白
       document.documentElement.style.setProperty('--page-bg-image', 'none')
       document.documentElement.style.setProperty('--page-bg-dim', '0')
-      document.documentElement.style.setProperty('--page-bg-base', '#ffffff')
+      document.documentElement.style.removeProperty('--page-bg-base')
     } else if (url) {
       document.documentElement.style.setProperty('--page-bg-image', `url("${url}")`)
       document.documentElement.style.removeProperty('--page-bg-dim')
@@ -106,10 +106,13 @@ a {
  * 从根本上避免关闭弹窗瞬间整页闪烁，且视觉上仍是固定背景。 */
 .page-bg {
   min-height: 100vh;
-  /* --page-bg-base 由"纯白背景"选项注入（#fff）；未设置时回落常规底色 */
+  /* --page-bg-base 未设置时回落主题底色 --bg-base */
   background-color: var(--page-bg-base, var(--bg-base));
   position: relative;
 }
+/* 纯白站点配置：底色纯白只在浅色主题强制，深色主题回落 var(--bg-base)；同步浅色切换擦除层底色 */
+html.site-bg-white { --wipe-surface-light: #ffffff; }
+html.site-bg-white.theme-light .page-bg { background-color: #ffffff; }
 .page-bg::before,
 .page-bg::after {
   content: '';

@@ -12,8 +12,8 @@ import { loadOrbitRecent, rememberOrbitRecent } from '@/utils/orbitRecent'
 const ORBIT_CACHE_TTL = 60 * 1000
 let orbitCache: { products: any[]; at: number } | null = null
 
-/** 星系橱窗环绕商品总数：4 条轨道各 2 件，共 8 件 */
-const ORBIT_DISPLAY_COUNT = 8
+/** 星系橱窗环绕商品总数：8 条轨道内 4 环各 1 件、外 4 环各 2 件，共 12 件（后端 count 上限 20） */
+const ORBIT_DISPLAY_COUNT = 12
 
 export function useHomeHero(fallbackProducts: () => any[]) {
   const subtitleText = ref('')
@@ -162,6 +162,19 @@ export function useHomeHero(fallbackProducts: () => any[]) {
       } catch (e: any) {}
     }
     if (pool.length === 0) pool = pickDefaultOrbitProducts()
+    // 管理端候选池配置不足 12 件时，从随机商品补足差额，避免外环出现空占位符
+    if (pool.length > 0 && pool.length < ORBIT_DISPLAY_COUNT) {
+      try {
+        const extra = await getRandomSpus(ORBIT_DISPLAY_COUNT)
+        if (Array.isArray(extra) && extra.length > 0) {
+          const seen = new Set(pool.map((p: any) => Number(p.id)))
+          for (const p of extra) {
+            if (pool.length >= ORBIT_DISPLAY_COUNT) break
+            if (p?.id && !seen.has(Number(p.id))) { seen.add(Number(p.id)); pool.push(p) }
+          }
+        }
+      } catch (e: any) {}
+    }
     const chosen = shuffle(pool).slice(0, ORBIT_DISPLAY_COUNT)
     orbitSettled.value = true
     if (chosen.length === 0) {
