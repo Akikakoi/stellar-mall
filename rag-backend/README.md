@@ -9,7 +9,7 @@
 | 框架        | FastAPI 0.115 + Uvicorn                                             |
 | AI 框架     | LangChain 1.3.13 + LangGraph 1.2.9（Agent 状态机 + ReAct 子图）             |
 | 检索引擎      | Elasticsearch 8.13.4（服务端镜像）+ 8.19.3（Python 客户端），向量 + 倒排索引，RRF 融合 |
-| 混合检索      | ES 向量检索 + BM25 关键词 + RRF(k=60) 融合 + BGE Reranker 精排                 |
+| 混合检索      | ES 向量检索 + BM25 关键词 + RRF(k=60) 融合 + BGE Reranker 精排（ONNX INT8、门控触发）  |
 | Embedding | DashScope `text-embedding-v2`（1536 维）；本地 BGE 降级不可用                    |
 | LLM       | DeepSeek `deepseek-chat`（当前 `.env`）/ 通义千问 `qwen-plus`（配置默认值），兼容任意 OpenAI-compatible 端点 |
 | 缓存        | 三层 LLM 缓存：L1 Redis 精确 → L2 ES 语义 → L3 模型调用；另有 FAQ 进程内旁路缓存      |
@@ -106,7 +106,7 @@ rag-backend/
 │   └── llm-cache-design.md   # 缓存设计（历史设计文档，已落地，部分细节见 README）
 ├── scripts/
 │   └── agent_metrics.py      # 导出 Agent 意图/执行/缓存命中指标
-├── tests/                 # pytest 测试（59 个测试函数）
+├── tests/                 # pytest 测试（147 个测试函数，pytest 收集 159 项）
 ├── requirements.txt
 ├── .env.example
 └── README.md
@@ -189,8 +189,13 @@ python scripts/agent_metrics.py --days 7
 
 ## 评测
 
-历史实验的结论、口径与边界见 [`消融实验报告`](scripts/ablation/消融实验报告.md) 与 [`健全性实验报告`](scripts/health/健全性实验报告.md)，原始明细为同目录下的 `results_*.json`。
+历史实验的结论、口径与边界按知识库快照分开读（266 / 413 / 473 片段三套快照**不可相减**）：
 
-主要结果：检索 nDCG@5 0.567（BM25）、0.522（RRF）、0.679（RRF+BGE；精排相对 RRF 提升 0.156，配对区间 +0.058~+0.259）；意图分类 98.8%（160 条）；
-L1 缓存 12/12 命中、端到端 8.7s→3.4s；L2 答案缓存 0/12 命中（负结果，受证据指纹与 0.90 阈值双重约束）。
+- [`消融实验报告_20261201`](scripts/ablation_20261201/消融实验报告_20261201.md)：413 片段快照 + 缓存/Agent 修复复测
+- [`报告_v3`](scripts/ablation_v3/报告_v3.md)：473 片段独立确认集复验
+- [`消融实验报告（v2）`](scripts/ablation/消融实验报告.md)：266 片段历史快照
+- [`健全性实验报告`](scripts/health/健全性实验报告.md)
+
+413 片段快照主要结果：检索 recall@12/nDCG@5 为 BM25 0.781/0.514、RRF 0.741/0.460（本轮未超过 BM25）、RRF+BGE 0.741/0.605（nDCG 相对 RRF +0.145，配对区间 +0.065~+0.234）；意图分类 98.8%（160 条）；L1 缓存 12/12 命中。
+L2 答案层：v2（266 片段）0/12 是历史负结果；413 片段调参集在“证据指纹 + 规格签名 + 否定极性一致时阈值 0.90→0.80”后 12/12，但该 12 题参与过调参，只作过拟合警示；v3 独立确认集 1/40、对抗集 0/20 误复用。
 

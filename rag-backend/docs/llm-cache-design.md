@@ -6,7 +6,8 @@
 > 状态：已落地（2026-11-19 按当前实现校正；实施计划等章节保留历史原貌）
 
 > ℹ️ **与最初设计的关键差异**：
-> - L2 语义缓存从 ChromaDB 迁到 Elasticsearch，判重由 BGE Reranker 0.95 改为本地余弦 0.90。
+> - L2 语义缓存从 ChromaDB 迁到 Elasticsearch，判重由 BGE Reranker 0.95 改为本地余弦 0.90；证据指纹、规格签名、否定极性均一致时阈值放宽到 0.80（`LLM_CACHE_SEMANTIC_RERANK_THRESHOLD_EVIDENCE`）。
+> - 2026-12-30 按当前实现校正：旧版 `_QueryCache`（现为 Agent 链路 FAQ 旁路）相似度阈值 0.97 → 0.92；调用点行号改为入口函数名；L2 索引名统一为 `stellar_llm_cache`。
 > - Agent 路径已全量接入缓存：意图识别、答案生成、查询改写三层缓存 + FAQ 进程内旁路缓存。
 > - 缓存命中按 `cache_source`（faq / llm）计入 Agent 指标，可用 `python scripts/agent_metrics.py` 导出；L1/L2 细分见 `get_cache_metrics()`。
 > - Embedding 为 DashScope `text-embedding-v2`（1536 维），本地 BGE 降级路径实际不可用。
@@ -44,29 +45,30 @@ Stellar Mall 的 RAG 智能问答子系统（rag-backend）通过 LangGraph Agen
 
 ### 2.1 现有缓存
 
-当前 `rag/retriever.py:130-194` 有一个 `_QueryCache` 类：
+当前 `app/rag/retriever.py:406-464` 有一个 `_QueryCache` 类（现作为 Agent 链路的 FAQ 旁路）：
 
 | 属性 | 当前值 |
 |------|--------|
-| 存储 | Python dict（内存） |
-| 容量 | 128 条 |
-| TTL | 300 秒 |
-| 相似度阈值 | 0.97 |
+| 存储 | Python dict（内存 LRU） |
+| 容量 | 128 条（`QUERY_CACHE_MAXSIZE`） |
+| TTL | 300 秒（`QUERY_CACHE_TTL_SECONDS`） |
+| 相似度阈值 | 0.92（`QUERY_CACHE_SIM_THRESHOLD`；早期默认 0.97 高于近重复带，已下调） |
 | 匹配方式 | Embedding 余弦相似度 |
-| 覆盖路径 | 仅 `chains.py` RAG 直连路径 |
+| 覆盖路径 | Agent 主链路 FAQ 旁路（`product_consult` + `kb_search`）；原 `chains.py` RAG 直连路径已于 2026-10 删除 |
 | 持久化 | 无（重启丢失） |
 | 多进程共享 | 不支持 |
 
 ### 2.2 当前 LLM 调用点
 
-| 位置 | 文件 | 行号 | 调用方式 | 可否缓存 |
-|------|------|------|----------|----------|
-| 意图识别 | `agent/nodes.py` | 200 | `llm.invoke()` 同步 | **是（高优）** |
-| 答案生成（Agent） | `agent/nodes.py` | 786 | `llm.stream()` 流式 | **是（高优）** |
-| 答案生成（RAG） | `rag/chains.py` | 171 | `llm.astream()` 异步流式 | **是（高优）** |
-| 查询改写 | `rag/chains.py` | 99 | `llm.ainvoke()` 异步 | 是（中优） |
-| 缺参追问 | `agent/nodes.py` | 444 | `llm.invoke()` 同步 | 否（命中率极低） |
-| 闲聊兜底 | `agent/nodes.py` | 806 | `llm.invoke()` 同步 | 否（命中率极低） |
+| 位置 | 文件 | 入口函数 | 调用方式 | 可否缓存 |
+|------|------|----------|----------|----------|
+| 意图识别 | `agent/nodes.py` | `intent_classification_node` | `llm.invoke()` 同步 | **是（高优）** |
+| 答案生成（Agent） | `agent/nodes.py` | `generate_answer_node` | `llm.stream()` 流式 | **是（高优）** |
+| 查询改写（指代消解） | `agent/nodes.py` | `_resolve_pronoun` | `llm.invoke()` 同步 | 是（中优） |
+| 缺参追问 | `agent/nodes.py` | `ask_params_node` | `llm.invoke()` 同步 | 否（命中率极低） |
+| 闲聊兜底 | `agent/nodes.py` | `_handle_small_talk` | `llm.invoke()` 同步 | 否（命中率极低） |
+
+> 原“RAG 直连链路”（`app/rag/chains.py` 的改写 + Prompt + 流式生成）已于 2026-10 随 `rag_chat_service.py` 一起删除；`chains.py` 现仅保留 `_fix_garbled_tags`，对应的缓存点不复存在。行号会随重构漂移，故统一以入口函数为锚点。
 
 ### 2.3 现有基础设施
 
@@ -100,8 +102,8 @@ Stellar Mall 的 RAG 智能问答子系统（rag-backend）通过 LangGraph Agen
            ▼
 ┌────────────────────────────────────────────────┐
 │  L2: ES 语义缓存                                │
-│  Collection: llm_semantic_cache                 │
-│  匹配: 向量召回 + 本地余弦阈值 0.90              │
+│  Index: stellar_llm_cache                       │
+│  匹配: 向量召回 + 本地余弦 0.90（证据一致 0.80） │
 │  延迟: ~50ms                                    │
 │  命中率: 15-25%（语义相似）                       │
 └──────────┬─────────────────────────────────────┘
@@ -244,7 +246,7 @@ redis_client = aioredis.from_url(
 
 #### 4.2.1 Collection 设计
 
-**索引**：`stellar_rag_llm_cache`（由 `ESCacheCollection` 自动创建，与知识库索引独立）
+**索引**：`stellar_llm_cache`（`CACHE_ES_INDEX`，由 `ESCacheCollection` 自动创建，与知识库索引 `stellar_kb_chunks` 独立）
 
 ```python
 col = ESCacheCollection()
@@ -258,10 +260,11 @@ col = ESCacheCollection()
 |------|------|------|------|
 | `answer` | str | 是 | LLM 原始回答 |
 | `query` | str | 是 | 用户原始问题（用于追溯和调试） |
-| `model` | str | 是 | 模型名（qwen-plus / qwen-max） |
+| `model` | str | 是 | 模型名（`deepseek-chat` / `qwen-plus`） |
 | `temperature` | float | 是 | 温度参数 |
 | `system_prompt_hash` | str | 是 | Prompt 模板 SHA256 |
 | `context_hash` | str | 是 | 检索结果/工具结果 SHA256 |
+| `context_keys_json` | str | 否 | 证据指纹（排序去重后的 `context_keys`）；与规格签名、否定极性共同决定是否放宽到 0.80 |
 | `intent` | str | 是 | 意图分类结果 |
 | `sources_json` | str | 否 | JSON 序列化的引用来源 |
 | `tokens_used` | int | 否 | Token 用量 |
@@ -278,7 +281,9 @@ query → Embedding
   → ES 语义缓存索引向量检索 (k=5)
   → 过滤：model、temperature、system_prompt_hash 完全匹配
   → 本地 numpy 余弦精排（query embedding vs 候选向量）
-  → 最高相似度 > 0.90（LLM_CACHE_SEMANTIC_RERANK_THRESHOLD）→ 命中
+  → 否定极性不一致 → 直接拒绝（硬闸，与阈值无关）
+  → 阈值：证据指纹 + 规格签名 + 否定极性均一致 = 0.80（LLM_CACHE_SEMANTIC_RERANK_THRESHOLD_EVIDENCE），否则 0.90（LLM_CACHE_SEMANTIC_RERANK_THRESHOLD）
+  → 最高相似度 ≥ 阈值 → 命中
   → 否则 → miss
 ```
 
@@ -286,7 +291,7 @@ query → Embedding
 
 | 方法 | 阈值 | 典型准确率 | 说明 |
 |------|------|-----------|------|
-| 本地余弦相似度 | 0.90 | 已在生产验证 | 复用 query embedding，无额外模型往返 |
+| 本地余弦相似度 | 0.90（证据一致 0.80） | 已在生产验证 | 复用 query embedding，无额外模型往返 |
 | BGE Reranker 精排 | — | — | 仅用于知识库检索精排，不参与缓存判重 |
 
 L2 判重直接复用已算出的 query embedding 与候选向量做余弦，不额外加载 Reranker；检索侧 Reranker 仍由 `app/rag/retriever.py` 使用。
@@ -441,7 +446,7 @@ def generate_answer_node(state):
 **缓存层**：L1 + L2  
 **context_hash**：`sha256(",".join(sorted([s.doc_id for s in ranked_docs])))`
 
-现有代码已有 `_QueryCache` 的接入点（`chains.py:122-130`）。改造方案：**将 `get_query_cache().get()` 替换为新的 `get_cached_answer()` 调用**。
+历史接入点曾是 `chains.py:122-130`（该 RAG 直连链路已于 2026-10 删除，见 §2.2 说明）；当前 `_QueryCache` 的接入点是 `agent/nodes.py` 的 FAQ 旁路（`generate_answer_node` 内 `get_query_cache().get()/put()`）。改造方案原理不变：**把 FAQ 旁路的 `get_query_cache().get()` 替换为新的 `get_cached_answer()` 调用**。
 
 ```python
 async def astream_answer_with_sources(query, ...):
@@ -561,13 +566,14 @@ LLM_CACHE_SEMANTIC_MAXSIZE: int = 5000        # 最大条目数
 LLM_CACHE_SEMANTIC_TTL_ANSWER: int = 7200     # 答案缓存 TTL（秒）
 LLM_CACHE_SEMANTIC_TTL_INTENT: int = 3600     # 意图缓存 TTL（秒）
 LLM_CACHE_SEMANTIC_RERANK_THRESHOLD: float = 0.90  # 本地余弦相似度命中阈值
+LLM_CACHE_SEMANTIC_RERANK_THRESHOLD_EVIDENCE: float = 0.80  # 证据一致时的放宽阈值
 LLM_CACHE_SEMANTIC_K: int = 5                 # 召回候选数
 
 # 全局开关
 LLM_CACHE_ENABLED: bool = True                # 总开关
 ```
 
-**与现有配置的共存**：现有 `QUERY_CACHE_*` 配置保留，与新的 `LLM_CACHE_*` 独立运作。新的 L1/L2 缓存上线后，原有的 `_QueryCache` 可以逐步弃用。
+**与现有配置的共存**：`QUERY_CACHE_*` 与 `LLM_CACHE_*` 独立运作。`_QueryCache` 未被弃用，而是收敛为 Agent 链路的 FAQ 旁路（仅 `product_consult` + `kb_search` 静态知识，阈值 `QUERY_CACHE_SIM_THRESHOLD=0.92`）；实时数据类工具结果只走 L1/L2/L3 三层缓存。
 
 ---
 
