@@ -8,7 +8,7 @@ $BACKEND_DIR = Join-Path $PROJECT_ROOT "stellar-server"
 $RAG_DIR = Join-Path $PROJECT_ROOT "rag-backend"
 $FRONTEND_DIR = Join-Path $PROJECT_ROOT "frontend"
 
-# ---------- 杈撳嚭杈呭姪 ----------
+# ---------- 输出辅助 ----------
 function Write-Info { param([string]$Message) Write-Host $Message -ForegroundColor Gray }
 function Write-Ok { param([string]$Message) Write-Host $Message -ForegroundColor Green }
 function Write-Warn { param([string]$Message) Write-Host $Message -ForegroundColor Yellow }
@@ -20,7 +20,7 @@ function Exit-WithPause {
     exit 1
 }
 
-# ---------- 绔彛鍗犵敤妫€娴嬶紙瀹夊叏鐗堟湰锛?----------
+# ---------- 端口占用检测（安全版本） ----------
 function Stop-ProcessByPort {
     param([int]$Port, [string[]]$AllowedPatterns)
     $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -86,7 +86,7 @@ function Wait-ForPort {
     return $false
 }
 
-# ---------- 閰嶇疆涓€鑷存€ф牎楠?----------
+# ---------- 配置一致性校验 ----------
 function Strip-InlineComment {
     param([string]$Line)
     $inSingle = $false
@@ -164,7 +164,7 @@ function Test-ConfigConsistency {
         Exit-WithPause
     }
 
-    # 璇诲彇鍏抽敭瀵嗛挜
+    # 读取关键密钥
     $javaAdminKey = Get-YamlPathValue $javaConfig "stellar.jwt.admin-secret-key"
     $javaUserKey  = Get-YamlPathValue $javaConfig "stellar.jwt.user-secret-key"
     $javaSyncSec  = Get-YamlPathValue $javaConfig "stellar.rag.internal-sync-secret"
@@ -193,7 +193,7 @@ function Test-ConfigConsistency {
         Write-Warn "Expected: $expectedMallUrl"
     }
 
-    # 寮卞瘑閽ユ彁绀
+    # 弱密钥提示
     @($javaAdminKey, $javaUserKey, $ragAdminKey, $ragUserKey) | ForEach-Object {
         if ($_ -and $_.Length -lt 32) {
             Write-Warn "JWT secret is too short (< 32 chars), please use a stronger key in production"
@@ -208,11 +208,11 @@ function Test-ConfigConsistency {
     Write-Ok "Configuration consistency check passed"
 }
 
-# ---------- 渚濊禆鏈嶅姟妫€娴?----------
+# ---------- 依赖服务检测 ----------
 function Test-DependencyServices {
     $javaConfig = Join-Path $BACKEND_DIR "src\main\resources\application-dev.yml"
 
-    # 榛樿绔彛锛屽皾璇曚粠閰嶇疆璇诲彇
+    # 默认端口，尝试从配置读取
     $mysqlHost = "127.0.0.1"
     $mysqlPort = 3306
     $redisHost = "127.0.0.1"
@@ -244,7 +244,7 @@ function Test-DependencyServices {
     }
 }
 
-# ---------- 涓绘祦绋?----------
+# ---------- 主流程 ----------
 try {
     Set-Location -LiteralPath $PROJECT_ROOT
     Write-Host "=========================================" -ForegroundColor Cyan
@@ -299,7 +299,10 @@ try {
     Write-Host ""
     Write-Host "===== Starting RAG Backend (Port: $RAG_PORT) =====" -ForegroundColor Cyan
     if (Test-Path $RAG_DIR) {
-        $ragCmd = "Set-Location `"$RAG_DIR`"; python -m uvicorn app.main:app --host 0.0.0.0 --port $RAG_PORT"
+        # 固定使用系统 Python314（依赖都装在这里），避免 PATH 指向缺少 uvicorn 的其它 Python
+        $pythonExe = "C:\Users\Yuki\AppData\Local\Programs\Python\Python314\python.exe"
+        if (-not (Test-Path $pythonExe)) { $pythonExe = "python" }
+        $ragCmd = "Set-Location `"$RAG_DIR`"; & `"$pythonExe`" -m uvicorn app.main:app --host 0.0.0.0 --port $RAG_PORT"
         $ragProc = Start-Process -FilePath powershell.exe `
             -ArgumentList "-NoExit", "-Command", $ragCmd `
             -WindowStyle Minimized -PassThru
@@ -320,6 +323,17 @@ try {
 
     Write-Host ""
     Write-Host "===== Starting Frontend (Port: $FRONTEND_PORT) =====" -ForegroundColor Cyan
+    # 本机路径级执行策略禁止在 D:\AIProjects\... 下直接运行 .exe，Vite 的 esbuild 子进程会被静默终止
+    # 将 esbuild.exe 复制到用户目录并显式指定，可避免 "The service was stopped: write EPIPE"
+    $esbuildSrc = Join-Path $FRONTEND_DIR "node_modules\@esbuild\win32-x64\esbuild.exe"
+    $esbuildBinDir = Join-Path $env:LOCALAPPDATA "Programs\esbuild-bin"
+    $esbuildDst = Join-Path $esbuildBinDir "esbuild.exe"
+    if (Test-Path $esbuildSrc) {
+        if (-not (Test-Path $esbuildBinDir)) { New-Item -ItemType Directory -Path $esbuildBinDir -Force | Out-Null }
+        Copy-Item -LiteralPath $esbuildSrc -Destination $esbuildDst -Force -ErrorAction Stop
+        $env:ESBUILD_BINARY_PATH = $esbuildDst
+        Write-Info "ESBUILD_BINARY_PATH=$esbuildDst"
+    }
     $frontendCmd = "Set-Location `"$FRONTEND_DIR`"; npm run dev"
     $frontendProc = Start-Process -FilePath powershell.exe `
         -ArgumentList "-NoExit", "-Command", $frontendCmd `
