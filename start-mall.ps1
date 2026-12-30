@@ -16,7 +16,7 @@ function Write-Err { param([string]$Message) Write-Host $Message -ForegroundColo
 
 # 失败退出前暂停，避免双击/Run with PowerShell 运行时窗口一闪而过、看不到报错
 function Exit-WithPause {
-    Read-Host "Press Enter to exit"
+    try { Read-Host "Press Enter to exit (按回车退出)" | Out-Null } catch { Start-Sleep -Seconds 30 }
     exit 1
 }
 
@@ -281,13 +281,11 @@ try {
 
     Write-Host ""
     Write-Host "===== Starting Java Backend (Port: $BACKEND_PORT) =====" -ForegroundColor Cyan
-    # 阿里云 OSS 凭据（通过环境变量注入，不写入配置文件）
-    $env:STELLAR_OSS_ACCESS_KEY_ID = $env:STELLAR_OSS_ACCESS_KEY_ID
-    $env:STELLAR_OSS_ACCESS_KEY_SECRET = $env:STELLAR_OSS_ACCESS_KEY_SECRET
-    $backendCmd = "Set-Location `"$BACKEND_DIR`"; & `"$PROJECT_ROOT\mvnw.cmd`" spring-boot:run"
+    # 子窗口带明确标题并保持可见（不最小化），方便辨认和查看日志；外部设过的 OSS 凭据自动继承
+    $backendCmd = "`$host.ui.RawUI.WindowTitle = 'Stellar-Java-8082'; Set-Location `"$BACKEND_DIR`"; & `"$PROJECT_ROOT\mvnw.cmd`" spring-boot:run"
     $backendProc = Start-Process -FilePath powershell.exe `
         -ArgumentList "-NoExit", "-Command", $backendCmd `
-        -WindowStyle Minimized -PassThru
+        -WindowStyle Normal -PassThru
 
     if (-not (Wait-ForPort -Port $BACKEND_PORT -Name "Java Backend" -MaxSeconds 180)) {
         Write-Err "Java backend startup timeout, check the backend PowerShell window for errors"
@@ -302,10 +300,10 @@ try {
         # 固定使用系统 Python314（依赖都装在这里），避免 PATH 指向缺少 uvicorn 的其它 Python
         $pythonExe = "C:\Users\Yuki\AppData\Local\Programs\Python\Python314\python.exe"
         if (-not (Test-Path $pythonExe)) { $pythonExe = "python" }
-        $ragCmd = "Set-Location `"$RAG_DIR`"; & `"$pythonExe`" -m uvicorn app.main:app --host 0.0.0.0 --port $RAG_PORT"
+        $ragCmd = "`$host.ui.RawUI.WindowTitle = 'Stellar-RAG-8000'; Set-Location `"$RAG_DIR`"; & `"$pythonExe`" -m uvicorn app.main:app --host 0.0.0.0 --port $RAG_PORT"
         $ragProc = Start-Process -FilePath powershell.exe `
             -ArgumentList "-NoExit", "-Command", $ragCmd `
-            -WindowStyle Minimized -PassThru
+            -WindowStyle Normal -PassThru
 
         if (-not (Wait-ForPort -Port $RAG_PORT -Name "RAG Backend" -MaxSeconds 60)) {
             Write-Err "RAG backend startup timeout, check the RAG PowerShell window for errors"
@@ -334,10 +332,10 @@ try {
         $env:ESBUILD_BINARY_PATH = $esbuildDst
         Write-Info "ESBUILD_BINARY_PATH=$esbuildDst"
     }
-    $frontendCmd = "Set-Location `"$FRONTEND_DIR`"; npm run dev"
+    $frontendCmd = "`$host.ui.RawUI.WindowTitle = 'Stellar-Frontend-5173'; Set-Location `"$FRONTEND_DIR`"; npm run dev"
     $frontendProc = Start-Process -FilePath powershell.exe `
         -ArgumentList "-NoExit", "-Command", $frontendCmd `
-        -WindowStyle Minimized -PassThru
+        -WindowStyle Normal -PassThru
 
     if (-not (Wait-ForPort -Port $FRONTEND_PORT -Name "Frontend" -MaxSeconds 60)) {
         Write-Err "Frontend startup timeout, check the frontend PowerShell window for errors"
@@ -362,8 +360,25 @@ try {
     Start-Process "http://localhost:$FRONTEND_PORT"
 
     Write-Host ""
-    Write-Info "Press any key to stop all services..."
-    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+    Write-Ok "Keep this window open while services run."
+    Write-Info "输入 q 并回车才会停止全部服务（误触单键不会退出）；直接关窗口只关闭本窗口，服务继续运行。"
+
+    # 先清掉启动阶段（UAC 确认、双击回车等）积压在控制台缓冲区里的按键，防止误触发停止
+    try {
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+    } catch { }
+
+    # 用显式确认替代“按任意键退出”：缓冲空行/单字符一律忽略并重新提示；非交互宿主自动转入守护循环不自杀
+    while ($true) {
+        try {
+            $answer = Read-Host "Type q + Enter to stop all services (输入 q 回车停止)"
+            if ($null -eq $answer) { Start-Sleep -Seconds 5; continue }
+            if ($answer.Trim().ToLower() -in @('q', 'quit', 'stop', 'exit')) { break }
+            if ($answer.Trim() -ne '') { Write-Warn "Ignored '$answer' — type q and press Enter to stop services." }
+        } catch {
+            Start-Sleep -Seconds 10
+        }
+    }
 
     Write-Host ""
     Write-Info "Stopping services..."
